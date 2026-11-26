@@ -32,6 +32,7 @@ param(
     [string]$CmakeExe = "",
     [string]$Win10SdkPath = "",
     [switch]$PrepareOnly,
+    [switch]$FastDllOnly,
     [switch]$CleanWorktree
 )
 
@@ -165,6 +166,19 @@ if ($DepsSrcDir -and (Test-Path $DepsSrcDir)) {
 }
 if ($Win10SdkPath) {
     $cmakeArgs += "-DWIN10SDK_PATH=$($Win10SdkPath.Replace('\', '/'))"
+}
+
+if ($FastDllOnly) {
+    Write-Host "[FAST] Rebuilding Snapmaker_Orca_app_gui DLL only into $InstallDir..."
+    & $CmakeExe --build $BuildDir --config $BuildType --target Snapmaker_Orca_app_gui -- -m
+    if ($LASTEXITCODE -ne 0) { throw "CMake fast DLL build failed" }
+    $builtDll = Join-Path $BuildDir "src\$BuildType\Snapmaker_Orca.dll"
+    $builtPdb = Join-Path $BuildDir "src\$BuildType\Snapmaker_Orca.pdb"
+    if (-not (Test-Path $builtDll)) { throw "Built DLL not found: $builtDll" }
+    Copy-Item -Force $builtDll (Join-Path $InstallDir "Snapmaker_Orca.dll")
+    if (Test-Path $builtPdb) { Copy-Item -Force $builtPdb (Join-Path $InstallDir "Snapmaker_Orca.pdb") }
+    Write-Host "[FAST] Deployed updated Snapmaker_Orca.dll to $InstallDir"
+    exit 0
 }
 
 Write-Host "[3/4] Configuring CMake with injected orca-test-bridge..."

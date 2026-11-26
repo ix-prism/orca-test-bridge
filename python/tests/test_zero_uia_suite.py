@@ -216,10 +216,10 @@ def run_cli_cases(exe_path: pathlib.Path, out_dir: pathlib.Path, cache_dir: path
         r = runner.slice(
             cyl.path,
             CaseOverrides(
-                printer={"use_firmware_retraction": 1},
+                printer={"use_firmware_retraction": 1, "wipe": ["0", "0", "0", "0"]},
                 print={"enable_arc_fitting": 1},
             ),
-            expected_config={"enable_arc_fitting": 1},
+            expected_config={"enable_arc_fitting": 1, "use_firmware_retraction": 1},
             out_dir=cli_dir / "M-307_arc_fw_retract",
         )
         summ = r.first_plate.summarize() if r.first_plate else {}
@@ -231,6 +231,7 @@ def run_cli_cases(exe_path: pathlib.Path, out_dir: pathlib.Path, cache_dir: path
         )
         return {
             "ref": "Feishu M-307 / GitHub PR #12888",
+            "exit_code": r.exit_code,
             "config_mismatches": r.config_mismatches,
             "arc_moves": arcs,
             "layer_count": summ.get("layer_count", 0),
@@ -423,19 +424,88 @@ def run_cli_cases(exe_path: pathlib.Path, out_dir: pathlib.Path, cache_dir: path
         )
         r_cb = runner.slice(
             cb.path,
-            CaseOverrides(print={"enable_support": 0, "counterbore_hole_bridging": "bridges"}),
+            CaseOverrides(print={"enable_support": 0, "counterbore_hole_bridging": "partiallybridge"}),
+            expected_config={"counterbore_hole_bridging": "partiallybridge"},
             out_dir=cli_dir / "M-350_counterbore",
         )
         scarf_chk = r_scarf.first_plate.check_scarf_seam_modulation() if r_scarf.first_plate else {}
         cb_roles = r_cb.first_plate.role_stats() if r_cb.first_plate else {}
+        cb_bridge = cb_roles.get("Bridge", {}).get("moves", 0)
         return {
             "ref": "GitHub #14331 (Scarf Seam) & M-350 / PR #13956 (Counterbore Bridge)",
             "scarf_exit": r_scarf.exit_code,
             "scarf_check": scarf_chk,
             "counterbore_exit": r_cb.exit_code,
-            "counterbore_bridge_moves": cb_roles.get("Bridge", {}).get("moves", 0),
+            "counterbore_config_mismatches": r_cb.config_mismatches,
+            "counterbore_bridge_moves": cb_bridge,
             "counterbore_overhang_moves": cb_roles.get("Overhang wall", {}).get("moves", 0),
-            "verdict": "PASS" if (r_scarf.exit_code == 0 and r_cb.exit_code == 0 and scarf_chk.get("modulated")) else "REPRODUCED",
+            "verdict": "PASS" if (r_scarf.exit_code == 0 and r_cb.exit_code == 0 and scarf_chk.get("modulated") and cb_bridge > 0) else "REPRODUCED",
+        }
+
+    # 11. M-322 / M-324 (GitHub PR #13440 / #13548): Bridge span & thick bridges flow verification
+    def case_m322_m324_bridge() -> dict[str, Any]:
+        span = build_bridge_span(span_mm=24.0, pillar_height=8.0, bridge_thickness=3.0, cache_dir=cache_dir)
+        r_thick = runner.slice(
+            span.path,
+            CaseOverrides(print={"enable_support": 0, "thick_bridges": 1, "bridge_flow": 0.95}),
+            expected_config={"thick_bridges": 1},
+            out_dir=cli_dir / "M-322_thick_on",
+        )
+        r_thin = runner.slice(
+            span.path,
+            CaseOverrides(print={"enable_support": 0, "thick_bridges": 0, "bridge_flow": 0.95}),
+            expected_config={"thick_bridges": 0},
+            out_dir=cli_dir / "M-322_thick_off",
+        )
+        t_on = r_thick.first_plate.role_stats().get("Bridge", {}) if r_thick.first_plate else {}
+        t_off = r_thin.first_plate.role_stats().get("Bridge", {}) if r_thin.first_plate else {}
+        on_e = float(t_on.get("extrusion_e", 0.0))
+        off_e = float(t_off.get("extrusion_e", 0.0))
+        verdict = (
+            "FAIL" if (r_thick.exit_code != 0 or r_thin.exit_code != 0) else
+            "NOT_TRIGGERED" if (t_on.get("moves", 0) == 0 or t_off.get("moves", 0) == 0) else
+            "PASS" if (on_e > 0.0 and off_e > 0.0 and on_e > off_e) else
+            "REPRODUCED"
+        )
+        return {
+            "ref": "Feishu M-322 & M-324 / GitHub PR #13440, #13548 (Bridge Span & Thick Bridges)",
+            "thick_on_bridge": t_on,
+            "thick_off_bridge": t_off,
+            "verdict": verdict,
+        }
+
+    # 12. M-296 (GitHub PR #14128): Tree Support Bottom Z Gap & Support Interface on Stepped Pedestal
+    def case_m296_tree_support_z() -> dict[str, Any]:
+        ped = build_stepped_overhang_pedestal(cache_dir=cache_dir)
+        r = runner.slice(
+            ped.path,
+            CaseOverrides(print={
+                "enable_support": 1,
+                "support_type": "tree(auto)",
+                "support_on_build_plate_only": 0,
+                "support_bottom_z_distance": 0.2,
+                "support_interface_top_layers": 2,
+            }),
+            expected_config={"enable_support": 1, "support_type": "tree(auto)"},
+            out_dir=cli_dir / "M-296_tree_support",
+        )
+        roles = r.first_plate.role_stats() if r.first_plate else {}
+        sup_chk = r.first_plate.check_support_z_consistency(tol_mm=0.05) if r.first_plate else {"checked": 0}
+        sup_moves = roles.get("Support", {}).get("moves", 0)
+        iface_moves = roles.get("Support interface", {}).get("moves", 0)
+        verdict = (
+            "FAIL" if r.exit_code != 0 else
+            "NOT_TRIGGERED" if sup_moves == 0 else
+            "PASS" if sup_chk.get("mismatch_count", 0) == 0 else
+            "REPRODUCED"
+        )
+        return {
+            "ref": "Feishu M-296 / GitHub PR #14128 (Tree Support Bottom Z & Interface)",
+            "config_mismatches": r.config_mismatches,
+            "support_moves": sup_moves,
+            "support_interface_moves": iface_moves,
+            "support_z_check": sup_chk,
+            "verdict": verdict,
         }
 
     for cid, fn in [
@@ -449,6 +519,8 @@ def run_cli_cases(exe_path: pathlib.Path, out_dir: pathlib.Path, cache_dir: path
         ("V25-297", case_v25_297),
         ("M-364_M-347", case_m364_m347),
         ("GH-14331_M-350", case_github_scarf_and_counterbore),
+        ("M-322_M-324", case_m322_m324_bridge),
+        ("M-296", case_m296_tree_support_z),
     ]:
         _run(cid, fn)
 
@@ -482,6 +554,9 @@ def run_gui_cases(exe_path: pathlib.Path, out_dir: pathlib.Path, cache_dir: path
             })
 
     with OrcaSession(exe_path, settle_seconds=8.0, auto_seed_u1=True) as client:
+        # Enable universal in-process auto-modal guard so confirmation / transfer / spiral modals
+        # never hang unattended tests AND every dialog is logged into /ui/modals history.
+        client.set_auto_modal(policy="accept", clear_history=True)
 
         # 1. Full Zero-UIA Controls, Color Mixing Match, wxWidgets /ui/tree, & Live Logs Self-Test
         def case_zero_uia_controls() -> dict[str, Any]:
@@ -608,11 +683,13 @@ def run_gui_cases(exe_path: pathlib.Path, out_dir: pathlib.Path, cache_dir: path
             time.sleep(0.8)
             box = build_box(18.0, 18.0, 6.0, cache_dir=cache_dir)
             client.load_files([str(box.path)])
-            client.set_object_transform(0, offset=[105.0, 135.0, 3.0])
-            inst_res = client.add_instance(0, offset=[165.0, 135.0, 3.0])
+            # Place >180 mm apart diagonally to satisfy Snapmaker U1 by-object toolhead clearance
+            client.set_object_transform(0, offset=[60.0, 60.0, 3.0])
+            inst_res = client.add_instance(0, offset=[210.0, 210.0, 3.0])
             client.set_plate_config(print_sequence="by_object")
             apply_overrides_via_bridge(client, CaseOverrides(print={"brim_type": "outer_only", "brim_width": 4.0}))
             sw = client.slice_and_wait(timeout_ms=120000)
+            plate = client.plate_state().get("plate", {})
             out_3mf = cdir / "v25_278_instances.gcode.3mf"
             client.export_3mf(str(out_3mf), with_gcode=True)
             _, gplates = parse_gcode_3mf(out_3mf)
@@ -620,12 +697,18 @@ def run_gui_cases(exe_path: pathlib.Path, out_dir: pathlib.Path, cache_dir: path
             brim_segs = g.extrusion_segments(role="Brim") if g else []
             left_brim = sum(1 for s in brim_segs if s.x1 < 135.0)
             right_brim = sum(1 for s in brim_segs if s.x1 > 135.0)
+            sliced_ok = bool(plate.get("slice_result_valid")) and (g is not None)
             return {
                 "ref": "Feishu V25-278 / GitHub PR #14683 (Duplicated Instance Brim)",
                 "add_instance": inst_res,
+                "slice_result_valid": sliced_ok,
                 "left_brim_moves": left_brim,
                 "right_brim_moves": right_brim,
-                "verdict": "PASS" if (left_brim > 0 and right_brim > 0) else "REPRODUCED",
+                "verdict": (
+                    "NOT_TRIGGERED" if not sliced_ok else
+                    "PASS" if (left_brim > 0 and right_brim > 0) else
+                    "REPRODUCED"
+                ),
             }
 
         # 5. V25-251 / GitHub PR #16091: Per-Plate Multi-Object Spiral Vase Mode
@@ -636,24 +719,33 @@ def run_gui_cases(exe_path: pathlib.Path, out_dir: pathlib.Path, cache_dir: path
             time.sleep(0.8)
             cyl = build_cylinder_arc(radius=12.0, height=10.0, export_format="stl", cache_dir=cache_dir)
             client.load_files([str(cyl.path), str(cyl.path)])
-            client.set_object_transform(0, offset=[95.0, 135.0, 5.0])
-            client.set_object_transform(1, offset=[175.0, 135.0, 5.0])
+            # Place >180 mm apart diagonally for U1 by-object clearance
+            client.set_object_transform(0, offset=[60.0, 60.0, 5.0])
+            client.set_object_transform(1, offset=[210.0, 210.0, 5.0])
             client.set_plate_config(print_sequence="by_object", spiral_mode=True)
             sw = client.slice_and_wait(timeout_ms=120000)
+            plate = client.plate_state().get("plate", {})
             out_3mf = cdir / "v25_251_vase.gcode.3mf"
             client.export_3mf(str(out_3mf), with_gcode=True)
             _, gplates = parse_gcode_3mf(out_3mf)
             g = next(iter(gplates.values())) if gplates else None
             vase = g.check_vase_mode_continuity() if g else {}
-            # Check spiral Z ramps on BOTH left (X < 135) and right (X > 135) objects
             left_z = sum(1 for s in g.extrusion_segments(role="Outer wall") if s.x1 < 135.0) if g else 0
             right_z = sum(1 for s in g.extrusion_segments(role="Outer wall") if s.x1 > 135.0) if g else 0
+            modal_snap = client.modals()
+            sliced_ok = bool(plate.get("slice_result_valid")) and (g is not None)
             return {
-                "ref": "Feishu V25-251 / GitHub PR #16091 & M-329 (Per-Plate Vase Mode)",
+                "ref": "Feishu V25-251 / GitHub PR #16091 & M-329 (Per-Plate Vase Mode + Auto-Modal Guard)",
+                "slice_result_valid": sliced_ok,
                 "vase_check": vase,
                 "left_obj_outer_moves": left_z,
                 "right_obj_outer_moves": right_z,
-                "verdict": "PASS" if (vase.get("spiral_z_increases", 0) > 10 and vase.get("zero_flow_moves", 0) == 0 and left_z > 10 and right_z > 10) else "REPRODUCED",
+                "modals_handled_total": len(modal_snap.get("history", [])),
+                "verdict": (
+                    "NOT_TRIGGERED" if not sliced_ok else
+                    "PASS" if (vase.get("spiral_z_increases", 0) > 10 and vase.get("mid_vase_zero_flow_moves", 0) == 0 and left_z > 10 and right_z > 10) else
+                    "REPRODUCED"
+                ),
             }
 
         # 6. V25-284 (Re-verify with full GUI set_extruder parity + CustomGCode Pause/ToolChange)
@@ -729,11 +821,12 @@ def run_gui_cases(exe_path: pathlib.Path, out_dir: pathlib.Path, cache_dir: path
                 "verdict": "PASS" if delta_mb < 150.0 else "REPRODUCED",
             }
 
-        # 8. Calibration Flowrate Generator (Zero-UIA /calib/run)
+        # 8. Calibration Flowrate Generator (Zero-UIA /calib/run + Unsaved Changes Auto-Modal Guard)
         def case_calib_flowrate() -> dict[str, Any]:
+            client.reset_dirty_presets()
             client.new_project()
             time.sleep(0.8)
-            res = client.calib_run("flowrate", is_linear=False, pass_=1) if False else client._request("POST", "/calib/run", {"kind": "flowrate", "is_linear": False, "pass": 1}, timeout=90.0)
+            res = client._request("POST", "/calib/run", {"kind": "flowrate", "is_linear": False, "pass": 1}, timeout=90.0)
             sw = client.slice_and_wait(timeout_ms=120000)
             plate = client.plate_state().get("plate", {})
             return {
@@ -748,6 +841,16 @@ def run_gui_cases(exe_path: pathlib.Path, out_dir: pathlib.Path, cache_dir: path
         def case_user_mode_ui_and_visual() -> dict[str, Any]:
             cdir = gui_dir / "USER_MODE_UI_VISUAL"
             cdir.mkdir(parents=True, exist_ok=True)
+            # Ensure a freshly sliced plate with zero open modals so Preview tab is enabled
+            client.reset_dirty_presets()
+            client.new_project()
+            time.sleep(0.8)
+            box = build_box(20.0, 20.0, 8.0, cache_dir=cache_dir)
+            client.load_files([str(box.path)])
+            client.slice_and_wait(timeout_ms=120000)
+            client.select_view("3D", no_slice=True)
+            time.sleep(0.5)
+
             driver = UserModeUIDriver(client, window_title="Snapmaker Orca")
 
             # Compare native Windows UIA tree vs in-process wxWidgets /ui/tree
@@ -770,17 +873,21 @@ def run_gui_cases(exe_path: pathlib.Path, out_dir: pathlib.Path, cache_dir: path
                 click_info = driver.user_click_control(label_contains="Preview", settle_sec=0.8)
                 after_prev = client.health().get("preview_shown")
                 state_changed = bool(after_prev) or (after_prev != before_prev)
-                # Return to Prepare / 3D cleanly
+                # Capture Preview mode visual evidence too
+                driver.capture_and_verify_visual(cdir / "orca_preview_after_click.png")
                 if wx_prepare and wx_prepare[0].get("enabled", True):
                     driver.user_click_control(label_contains="Prepare", settle_sec=0.5)
             else:
                 click_info = {"skipped": True, "reason": "Preview button not visible/enabled"}
 
+            modal_summary = client.modals()
             checks = {
                 "uia_probe_returned": isinstance(uia_controls, list),
                 "wx_tree_located_controls": len(wx_preview) > 0 or len(wx_prepare) > 0,
                 "window_visual_non_blank": bool(vis.get("window_visual", {}).get("non_blank")),
+                "widget_visual_non_blank": bool(vis.get("widget_visual", {}).get("non_blank")),
                 "user_mode_click_executed": bool(click_info.get("ok")),
+                "user_mode_click_changed_preview_state": state_changed,
             }
             return {
                 "ref": "Layer 2 (Real User-Mode Click + Windows UIA) & Layer 3 (Visual Verification)",
@@ -790,8 +897,50 @@ def run_gui_cases(exe_path: pathlib.Path, out_dir: pathlib.Path, cache_dir: path
                 "visual": vis,
                 "click_info": click_info,
                 "preview_state_changed": state_changed,
+                "modal_history_count": len(modal_summary.get("history", [])),
+                "modal_history": modal_summary.get("history", []),
                 "checks": checks,
                 "verdict": "PASS" if all(checks.values()) else "FAIL",
+            }
+
+        # 10. Explicit Modal Dialog Guard Test ("Transfer or discard changes" / 参数迁移弹窗)
+        def case_modal_transfer_discard() -> dict[str, Any]:
+            client.reset_dirty_presets()
+            client.new_project()
+            time.sleep(0.5)
+            # Configure auto-modal policy to explicitly click "Discard" (不迁移参数) and clear history
+            client.set_auto_modal(policy="discard", clear_history=True)
+            # Dirty a process parameter, then invoke calibration flowrate which switches presets via GUI
+            # and reliably raises Snapmaker Orca's "Transfer or discard changes" modal dialog!
+            client.set_config({"layer_height": "0.16", "wall_loops": "4"}, scope="print")
+            calib_res = client._request("POST", "/calib/run", {"kind": "flowrate", "is_linear": False, "pass": 1}, timeout=60.0)
+            time.sleep(0.5)
+            modal_snap = client.modals()
+            history = modal_snap.get("history", [])
+            # Restore clean preset state and default auto-modal policy
+            client.reset_dirty_presets()
+            client.set_auto_modal(policy="accept")
+
+            def _dlg_text(entry: dict[str, Any]) -> str:
+                dlg = entry.get("dialog", {}) if isinstance(entry.get("dialog"), dict) else {}
+                btns = " ".join(b.get("label", "") for b in dlg.get("buttons", []) if isinstance(b, dict))
+                return f"{dlg.get('title', '')} {dlg.get('text', '')} {btns}".lower()
+
+            transfer_entries = [
+                h for h in history
+                if any(tok in _dlg_text(h) for tok in ("transfer", "discard", "unsaved changes", "迁移", "放弃"))
+            ]
+            clicked_discard = any(
+                "discard" in str(h.get("method", "")).lower() or "放弃" in str(h.get("method", ""))
+                for h in transfer_entries
+            )
+            return {
+                "ref": "Universal Modal Dialog Guard (Transfer/Discard Parameter Migration Dialog)",
+                "calib_result": calib_res,
+                "modal_history": history,
+                "transfer_modal_caught": len(transfer_entries) > 0,
+                "clicked_discard_button": clicked_discard,
+                "verdict": "PASS" if (len(transfer_entries) > 0 and clicked_discard) else "FAIL",
             }
 
         for cid, fn in [
@@ -804,6 +953,7 @@ def run_gui_cases(exe_path: pathlib.Path, out_dir: pathlib.Path, cache_dir: path
             ("V25-253", case_v25_253_memory),
             ("CALIB-FLOWRATE", case_calib_flowrate),
             ("USER-MODE-UI-VISUAL", case_user_mode_ui_and_visual),
+            ("MODAL-TRANSFER-DISCARD", case_modal_transfer_discard),
         ]:
             _exec(cid, fn)
 

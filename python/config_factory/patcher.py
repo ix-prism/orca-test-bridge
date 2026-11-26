@@ -86,6 +86,41 @@ def apply_overrides_via_bridge(client: Any, overrides: CaseOverrides) -> dict[st
     return {"applied": applied, "readback": readback}
 
 
+def _resolve_parent_profile(src: Path, inherit_name: str) -> Path | None:
+    direct = src.parent / f"{inherit_name}.json"
+    if direct.is_file():
+        return direct
+    # Search sibling vendor directories under resources/profiles/<vendor>/<kind>/<name>.json
+    try:
+        profiles_root = src.parents[2]
+        kind = src.parent.name
+        for cand in profiles_root.glob(f"*/{kind}/{inherit_name}.json"):
+            if cand.is_file():
+                return cand
+    except IndexError:
+        pass
+    return None
+
+
+def _load_flattened_profile(src: Path, _seen: set[Path] | None = None) -> dict[str, Any]:
+    seen = _seen if _seen is not None else set()
+    resolved = src.resolve()
+    if resolved in seen:
+        return {}
+    seen.add(resolved)
+
+    data = json.loads(src.read_text(encoding="utf-8-sig"))
+    inherit_name = data.get("inherits")
+    merged: dict[str, Any] = {}
+    if isinstance(inherit_name, str) and inherit_name.strip():
+        parent_path = _resolve_parent_profile(src, inherit_name.strip())
+        if parent_path is not None:
+            merged.update(_load_flattened_profile(parent_path, seen))
+    merged.update(data)
+    merged.pop("inherits", None)
+    return merged
+
+
 def materialize_cli_profiles(
     base_machine: Path,
     base_process: Path,
@@ -94,13 +129,13 @@ def materialize_cli_profiles(
     out_dir: Path,
 ) -> dict[str, Any]:
     """
-    Derives isolated machine/process/filament JSON files for `snapmaker-orca.exe` CLI
-    without mutating any shared resources/ files.
+    Flattens profile inheritance chains and derives isolated machine/process/filament JSON
+    files for `snapmaker-orca.exe` CLI without mutating any shared resources/ files.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
 
     def _patch_json(src: Path, dst: Path, patch: dict[str, Any]) -> Path:
-        data = json.loads(src.read_text(encoding="utf-8"))
+        data = _load_flattened_profile(src)
         for k, v in patch.items():
             data[k] = _serialize_for_json_profile(v)
         dst.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")

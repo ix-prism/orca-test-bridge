@@ -519,5 +519,21 @@ class OrcaBridgeClient:
     def set_log_level(self, level: str = "info") -> dict[str, Any]:
         return self._request("POST", "/logs/level", {"level": level})
 
+    # --- Universal Modal Dialog Guard & Preset Dirty Reset ---
+    def modals(self) -> dict[str, Any]:
+        return self._request("GET", "/ui/modals")
+
+    def dismiss_modal(self, action: str = "accept", button_label: str = "") -> dict[str, Any]:
+        payload: dict[str, Any] = {"action": action}
+        if button_label:
+            payload["button_label"] = button_label
+        return self._request("POST", "/ui/dismiss_modal", payload)
+
+    def set_auto_modal(self, policy: str = "accept", clear_history: bool = False) -> dict[str, Any]:
+        return self._request("POST", "/ui/auto_modal", {"policy": policy, "clear_history": clear_history})
+
+    def reset_dirty_presets(self) -> dict[str, Any]:
+        return self._request("POST", "/presets/reset_dirty", {})
+
     def select_view(self, view: str = "3D", no_slice: bool = True) -> dict[str, Any]:
         return self._request("POST", "/view/select", {"view": view, "no_slice": no_slice})

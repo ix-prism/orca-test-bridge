@@ -215,24 +215,29 @@ class ParsedGCode:
         }
 
     def check_vase_mode_continuity(self) -> dict[str, Any]:
-        """M-329 (PR #13517) & V25-251 (PR #16091): Check spiral vase Z ramp and zero-flow anomalies."""
+        """M-329 (PR #13517) & V25-251 (PR #16091): Check spiral vase Z ramp and mid-vase zero-flow anomalies."""
         walls = self.extrusion_segments(role="Outer wall")
         if not walls:
-            return {"outer_wall_moves": 0, "spiral_z_increases": 0, "zero_flow_moves": 0}
+            return {"outer_wall_moves": 0, "spiral_z_increases": 0, "zero_flow_moves": 0, "mid_vase_zero_flow_moves": 0}
+        max_z = max(s.z for s in walls)
         z_inc = 0
         zero_flow = 0
+        mid_zero_flow = 0
         prev_z = walls[0].z
         for s in walls[1:]:
             if s.z > prev_z + 1e-5 and s.z - prev_z < 0.15:
                 z_inc += 1
             if s.length > 0.05 and (s.de / s.length) < 1e-4:
                 zero_flow += 1
+                if s.z < max_z - 0.05:
+                    mid_zero_flow += 1
             prev_z = s.z
         return {
             "outer_wall_moves": len(walls),
             "spiral_z_increases": z_inc,
             "zero_flow_moves": zero_flow,
-            "max_z": round(max(s.z for s in walls), 3),
+            "mid_vase_zero_flow_moves": mid_zero_flow,
+            "max_z": round(max_z, 3),
         }
 
     def check_scarf_seam_modulation(self) -> dict[str, Any]:

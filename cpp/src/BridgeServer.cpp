@@ -32,9 +32,12 @@
 #include <wx/button.h>
 #include <wx/checkbox.h>
 #include <wx/choice.h>
+#include <wx/dialog.h>
 #include <wx/event.h>
 #include <wx/spinctrl.h>
+#include <wx/stattext.h>
 #include <wx/textctrl.h>
+#include <wx/timer.h>
 #include <wx/toplevel.h>
 #include <wx/window.h>
 
@@ -73,6 +76,10 @@ struct BridgeState {
     std::atomic<uint64_t>            slice_generation{0};
     int                              port{0};
     std::string                      auth_token;
+    std::mutex                       modal_mtx;
+    std::string                      auto_modal_policy{"off"}; // "off" | "accept" | "cancel"
+    json                             modal_history = json::array();
+    std::unique_ptr<wxTimer>         modal_timer;
 };
 
 BridgeState& state()
@@ -1770,6 +1777,230 @@ void register_routes(httplib::Server& srv)
             return {{"ok", true}, {"level", lvl}};
         });
     }));
+
+    // 28. Universal Modal Dialog Inspector, Dismiss, & Auto-Modal Watchdog
+    auto collect_dialog_info = [](wxDialog* dlg) -> json {
+        std::string texts;
+        json buttons = json::array();
+        auto walk = [&](auto&& self, wxWindow* w) -> void {
+            if (!w) return;
+            if (auto* st = dynamic_cast<wxStaticText*>(w)) {
+                const std::string t = std::string(st->GetLabel().utf8_str().data());
+                if (!t.empty()) {
+                    if (!texts.empty()) texts += "\n";
+                    texts += t;
+                }
+            }
+            const std::string cls = w->GetClassInfo() ? std::string(wxString(w->GetClassInfo()->GetClassName()).utf8_str().data()) : "";
+            const std::string lbl = std::string(w->GetLabel().utf8_str().data());
+            const int wid         = w->GetId();
+            if (dynamic_cast<wxAnyButton*>(w) || wid == wxID_OK || wid == wxID_YES || wid == wxID_NO || wid == wxID_CANCEL ||
+                (!lbl.empty() && (cls == "wxWindow" || cls == "Button") && w->GetSize().x >= 40 && w->GetSize().x <= 240 && w->GetSize().y >= 20 && w->GetSize().y <= 60)) {
+                if (!lbl.empty()) {
+                    buttons.push_back({{"id", wid}, {"class", cls}, {"label", lbl}, {"enabled", w->IsEnabled()}});
+                }
+            }
+            for (wxWindow* c : w->GetChildren())
+                self(self, c);
+        };
+        walk(walk, dlg);
+        return {
+            {"title", std::string(dlg->GetTitle().utf8_str().data())},
+            {"is_modal", dlg->IsModal()},
+            {"shown", dlg->IsShownOnScreen()},
+            {"text", texts},
+            {"buttons", std::move(buttons)},
+        };
+    };
+
+    auto dismiss_top_modal = [collect_dialog_info](const std::string& action, const std::string& btn_sub) -> json {
+        wxDialog* top_dlg = nullptr;
+        for (wxWindowList::compatibility_iterator node = wxTopLevelWindows.GetLast(); node; node = node->GetPrevious()) {
+            if (auto* dlg = dynamic_cast<wxDialog*>(node->GetData())) {
+                if (dlg->IsShownOnScreen() && dlg->IsModal()) {
+                    top_dlg = dlg;
+                    break;
+                }
+            }
+        }
+        if (!top_dlg)
+            return {{"dismissed", false}};
+
+        json info = collect_dialog_info(top_dlg);
+
+        auto to_lower = [](std::string s) {
+            std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return s;
+        };
+
+        // Pick preferred button labels for the requested action
+        std::vector<std::string> targets;
+        if (!btn_sub.empty()) {
+            targets.push_back(to_lower(btn_sub));
+        } else if (action == "discard") {
+            targets = {"discard", "don't save", "放弃", "不保存", "no", "cancel"};
+        } else if (action == "cancel" || action == "no") {
+            targets = {"no", "cancel", "discard", "close", "取消", "否", "放弃"};
+        } else {
+            // "accept" / "yes" / "ok" (also safely discards 'Unsaved Changes / Transfer' prompts)
+            targets = {"yes", "ok", "discard", "confirm", "continue", "是", "确定", "放弃", "继续"};
+        }
+
+        wxWindow* chosen_btn = nullptr;
+        auto find_btn = [&](auto&& self, wxWindow* w) -> void {
+            if (!w || chosen_btn) return;
+            if (w != top_dlg) {
+                const std::string lbl = to_lower(std::string(w->GetLabel().utf8_str().data()));
+                if (!lbl.empty() && w->IsShownOnScreen() && w->IsEnabled()) {
+                    for (const auto& t : targets) {
+                        if (lbl == t || lbl.find(t) != std::string::npos) {
+                            // Avoid matching static text paragraphs
+                            if (!dynamic_cast<wxStaticText*>(w)) {
+                                chosen_btn = w;
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+            for (wxWindow* c : w->GetChildren()) {
+                self(self, c);
+                if (chosen_btn) return;
+            }
+        };
+        find_btn(find_btn, top_dlg);
+
+        std::string method = "end_modal";
+        if (chosen_btn) {
+            method = "click_button:" + std::string(chosen_btn->GetLabel().utf8_str().data());
+            if (dynamic_cast<wxAnyButton*>(chosen_btn)) {
+                wxCommandEvent ev(wxEVT_BUTTON, chosen_btn->GetId());
+                ev.SetEventObject(chosen_btn);
+                chosen_btn->GetEventHandler()->ProcessEvent(ev);
+            } else {
+                const wxSize sz = chosen_btn->GetClientSize();
+                const wxPoint pt(std::max(1, sz.x / 2), std::max(1, sz.y / 2));
+                wxMouseEvent down(wxEVT_LEFT_DOWN);
+                down.SetEventObject(chosen_btn);
+                down.SetPosition(pt);
+                down.SetLeftDown(true);
+                chosen_btn->GetEventHandler()->ProcessEvent(down);
+
+                wxMouseEvent up(wxEVT_LEFT_UP);
+                up.SetEventObject(chosen_btn);
+                up.SetPosition(pt);
+                up.SetLeftDown(false);
+                chosen_btn->GetEventHandler()->ProcessEvent(up);
+            }
+        }
+        // Guarantee modal exits even if custom button event didn't call EndModal
+        if (top_dlg->IsModal()) {
+            const int code = (action == "cancel" || action == "no") ? wxID_NO : wxID_YES;
+            top_dlg->EndModal(code);
+        }
+
+        json rec = {
+            {"dismissed", true},
+            {"action", action},
+            {"method", method},
+            {"dialog", info},
+        };
+        {
+            std::lock_guard<std::mutex> lk(state().modal_mtx);
+            state().modal_history.push_back(rec);
+        }
+        return rec;
+    };
+
+    srv.Get("/ui/modals", wrap_handler([collect_dialog_info](const httplib::Request&) -> json {
+        return run_on_main_thread([collect_dialog_info]() -> json {
+            json active = json::array();
+            for (wxWindowList::compatibility_iterator node = wxTopLevelWindows.GetFirst(); node; node = node->GetNext()) {
+                if (auto* dlg = dynamic_cast<wxDialog*>(node->GetData())) {
+                    if (dlg->IsShownOnScreen())
+                        active.push_back(collect_dialog_info(dlg));
+                }
+            }
+            json hist;
+            std::string pol;
+            {
+                std::lock_guard<std::mutex> lk(state().modal_mtx);
+                hist = state().modal_history;
+                pol  = state().auto_modal_policy;
+            }
+            return {{"ok", true}, {"policy", pol}, {"active_modals", std::move(active)}, {"history", std::move(hist)}};
+        });
+    }));
+
+    srv.Post("/ui/dismiss_modal", wrap_handler([dismiss_top_modal](const httplib::Request& req) -> json {
+        const json body          = parse_json_body(req);
+        const std::string action = body.value("action", "accept"); // "accept" | "yes" | "ok" | "no" | "cancel" | "discard"
+        const std::string label  = body.value("button_label", "");
+        return run_on_main_thread([dismiss_top_modal, action, label]() -> json {
+            json r = dismiss_top_modal(action, label);
+            r["ok"] = true;
+            return r;
+        });
+    }));
+
+    srv.Post("/ui/auto_modal", wrap_handler([dismiss_top_modal](const httplib::Request& req) -> json {
+        const json body          = parse_json_body(req);
+        const std::string policy = body.value("policy", "accept"); // "off" | "accept" | "cancel"
+        const bool clear_hist    = body.value("clear_history", false);
+        return run_on_main_thread([dismiss_top_modal, policy, clear_hist]() -> json {
+            auto& st = state();
+            {
+                std::lock_guard<std::mutex> lk(st.modal_mtx);
+                st.auto_modal_policy = policy;
+                if (clear_hist)
+                    st.modal_history = json::array();
+            }
+            if (policy == "off") {
+                if (st.modal_timer) {
+                    st.modal_timer->Stop();
+                }
+            } else {
+                if (!st.modal_timer) {
+                    st.modal_timer = std::make_unique<wxTimer>();
+                    st.modal_timer->Bind(wxEVT_TIMER, [dismiss_top_modal](wxTimerEvent&) {
+                        std::string pol;
+                        {
+                            std::lock_guard<std::mutex> lk(state().modal_mtx);
+                            pol = state().auto_modal_policy;
+                        }
+                        if (pol != "off") {
+                            dismiss_top_modal(pol, "");
+                        }
+                    });
+                }
+                st.modal_timer->Start(250);
+            }
+            return {{"ok", true}, {"policy", policy}};
+        });
+    }));
+
+    // 29. Reset modified presets cleanly (prevents 'Unsaved Changes' modals on calibration / preset switches)
+    srv.Post("/presets/reset_dirty", wrap_handler([](const httplib::Request&) -> json {
+        return run_on_main_thread([]() -> json {
+            auto& app    = GUI::wxGetApp();
+            auto* plater = require_plater();
+            if (app.preset_bundle) {
+                for (Preset::Type pt : {Preset::TYPE_PRINT, Preset::TYPE_FILAMENT, Preset::TYPE_PRINTER}) {
+                    if (GUI::Tab* tab = app.get_tab(pt)) {
+                        const std::string cur =
+                            (pt == Preset::TYPE_PRINT)    ? app.preset_bundle->prints.get_selected_preset_name() :
+                            (pt == Preset::TYPE_FILAMENT) ? app.preset_bundle->filaments.get_selected_preset_name() :
+                                                            app.preset_bundle->printers.get_selected_preset_name();
+                        if (!cur.empty())
+                            tab->select_preset(cur, false, "", true);
+                    }
+                }
+                plater->reset_project_dirty_initial_presets();
+                plater->update();
+            }
+            return {{"ok", true}};
+        });
+    }));
 }
 
 } // namespace
@@ -1814,6 +2045,10 @@ void start()
 void stop()
 {
     auto& st = state();
+    if (st.modal_timer) {
+        st.modal_timer->Stop();
+        st.modal_timer.reset();
+    }
     if (st.server) {
         st.server->stop();
     }
