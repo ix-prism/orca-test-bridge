@@ -1,5 +1,7 @@
 # orca-test-bridge
 
+English | [简体中文](README.zh-CN.md)
+
 Standalone out-of-tree test automation middleware for **Snapmaker Orca** (`E:\snaporca\gitlab-orca\OrcaSlicer`).
 
 ## Architecture
