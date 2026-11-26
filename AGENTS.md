@@ -11,18 +11,22 @@ For end-to-end bug reproduction and regression workflows (from **Feishu cases/bu
 
 1. **Never dirty the main OrcaSlicer repository.**
    - Treat `E:\snaporca\gitlab-orca\OrcaSlicer` as **read-only** during testing.
-   - Always build instrumented test binaries through `scripts/build_test_pack.ps1`, which creates a disposable `git worktree`, injects `#ifdef ORCA_TEST_BRIDGE` anchors via `patches/apply_hooks.py`, and injects `cpp/orca_test_bridge` via CMake (`-DCMAKE_PROJECT_Snapmaker_Orca_INCLUDE=...`).
-2. **Choose the cheapest deterministic channel first (do not abuse GUI).**
-   - **Pure slicing-kernel bugs (`src/libslic3r/*` only, ~92% of algorithm bugs)** → run **`desktop-cli`** (`snapmaker-orca.exe --datadir ... --slice ... --export-3mf ...`).
-   - **GUI-session bugs (`src/slic3r/GUI/*`, PA pattern generation, same-session cache invalidation, preview-vs-export parity, `NotificationManager` warnings, 3D camera/arrange)** → run **`desktop-gui-bridge`** (`OrcaSession` + `OrcaBridgeClient`).
-   - **Do NOT use external Windows UIA, screen coordinates, or `time.sleep()`** to drive or assert slicing algorithms. Snapmaker Orca uses custom-drawn `wxWindow` widgets (`StaticBox`) and ImGui/OpenGL overlays that are opaque to UIA.
+   - Always build instrumented test binaries through `scripts/build_test_pack.ps1`, which creates a disposable `git worktree`, injects `#ifdef ORCA_TEST_BRIDGE` anchors via `patches/apply_hooks.py`, and injects `cpp/orca_test_bridge` via CMake (`-DCMAKE_PROJECT_Snapmaker_Orca_INCLUDE=...`). Use `-FastDllOnly` for ~45s incremental `Snapmaker_Orca.dll` rebuilds during bridge iteration.
+2. **Follow the 3-Layer Test Architecture (do not abuse UIA for slicing algorithms).**
+   - **Layer 1 — Zero-UIA Algorithm & Semantic Lane (`desktop-cli` + `desktop-gui-bridge`, ~90%+ of cases)**:
+     - Pure slicing-kernel bugs (`src/libslic3r/*`) → **`desktop-cli`** (`OrcaCliRunner`, headless, ~2–5s/case; `assembly_3mf.build_orca_3mf()` embeds lightweight PNG thumbnails so headless Session 0 `--export-3mf` never crashes in OpenGL).
+     - GUI-session bugs (`src/slic3r/GUI/*`, process/machine/filament configs, colored OBJ CIELAB matching, color-mixing recipes, modifiers/instances/height ranges, per-plate vase/by-object, custom G-code, calibration, live C++ logs, process memory) → **`desktop-gui-bridge`** (`OrcaSession` + `OrcaBridgeClient`, 29 RPC endpoints + Universal Modal Dialog Guard `/ui/auto_modal`).
+   - **Layer 2 — Real User-Mode UI Click Lane (`UserModeUIDriver` in `python/orca_bridge/uia_driver.py`)**:
+     - Uses exact in-process wxWidgets `/ui/tree` coordinates + native Windows UIA probe + real OS `SendInput` clicks to catch broken/unclickable UI wiring ("防止出现 UI 无效的问题").
+   - **Layer 3 — Visual Verification Lane (`PrintWindow` + `Pillow`/`numpy`) & Computer-Use Fallback (`desktop_helper.py`)**:
+     - Verifies non-blank window/widget rendering (`capture_and_verify_visual`) and only uses OS-level computer-use input for unexpected OS-level freezes or non-wx dialogs.
 3. **Never pass a test without trigger proof and effective-config readback.**
    - Exit code `0` alone is NOT a pass.
-   - Every run MUST verify (a) that the intended settings actually took effect (read back `Metadata/project_settings.config`, G-code config block, or `/config/get`) and (b) that the bug's trigger condition actually occurred (e.g., actual toolchanges, adjacent support layers, generated PA objects). If the trigger did not occur, report `NOT_TRIGGERED`, never `PASS`.
-4. **Always isolate runtime state.**
-   - Every CLI or GUI run MUST use a fresh/cloned `--datadir` and a dedicated output directory. Never reuse a developer's personal AppData profile or mutate shared `resources/` in place.
-5. **Human gate before external writes.**
-   - Never automatically overwrite Feishu Bitable/Docx records or close Git issues/PRs. Produce a structured report + evidence bundle (`run.json`, exported `.gcode.3mf`, logs) and draft the update for QA review.
+   - Every run MUST verify (a) effective settings took effect (`Metadata/project_settings.config`, G-code config tail, or `/config/get` with `scope="full"`), (b) `slice_result_valid == True` (when slicing), and (c) the bug's trigger condition actually occurred (toolchanges, support layers, modifier regions, PA objects). If the trigger did not occur, report `NOT_TRIGGERED`, never `PASS`.
+4. **Always handle modal dialogs explicitly and cleanly.**
+   - Enable `client.set_auto_modal(policy="accept"|"discard")` in unattended GUI sessions so confirmation popups (Spiral Mode, `"Transfer or discard changes"`, `"Unsaved Changes"`) never hang the wx main thread, and inspect `client.modals()["history"]` to audit every intercepted dialog.
+5. **Always isolate runtime state & gate external writes.**
+   - Every CLI or GUI run MUST use a fresh `--datadir` and dedicated output directory. Never automatically overwrite Feishu records or close Git issues/PRs.
 
 ---
 
@@ -35,25 +39,23 @@ python patches\apply_hooks.py E:\snaporca\gitlab-orca\OrcaSlicer --check
 # 2. Prepare an isolated patched worktree (no compiler needed)
 .\scripts\build_test_pack.ps1 -OrcaRepo E:\snaporca\gitlab-orca\OrcaSlicer -Ref HEAD -PrepareOnly
 
-# 3. Inject & build an instrumented GUI test pack (reuses prebuilt gitlab_deps)
-.\scripts\build_test_pack.ps1 `
-  -OrcaRepo E:\snaporca\gitlab-orca\OrcaSlicer `
-  -Ref <branch-or-sha> `
-  -DepsDir E:\snaporca\gitlab-orca\OrcaSlicer\gitlab_vendor\gitlab_deps\build\OrcaSlicer_dep `
-  -DepsSrcDir E:\snaporca\gitlab-orca\OrcaSlicer\gitlab_deps_src `
-  -BuildType RelWithDebInfo
+# 3. Full inject & build OR ~45s fast DLL incremental rebuild
+.\scripts\build_test_pack.ps1 -OrcaRepo E:\snaporca\gitlab-orca\OrcaSlicer -Ref HEAD -BuildType Release
+.\scripts\build_test_pack.ps1 -OrcaRepo E:\snaporca\gitlab-orca\OrcaSlicer -Ref HEAD -BuildType Release -FastDllOnly
 
-# 4. Install parametric modeling dependencies (only needed for model_factory)
+# 4. Install Python modeling, visual & G-code verification dependencies
 pip install -r requirements.txt
 
-# 5. Offline self-test of the Python SDK and assertions (mock BridgeServer)
+# 5. Offline self-tests (unit core + mock BridgeServer + model factory)
+python python\tests\test_unit_core.py
 python python\tests\smoke_and_bugs.py --mock
-
-# 6. Verify parametric model recipes + SHA-256 cache (no Orca needed)
 python python\tests\test_live_bugs.py --factory-only
 
-# 7. Live GUI bug regression suite (M-363, V25-284, V25-293) against an instrumented build
-python python\tests\test_live_bugs.py --exe <pack>\snapmaker-orca.exe
+# 6. Full 22-case Zero-UIA + User-Mode UI + Visual Regression Suite (12 CLI + 10 GUI)
+python python\tests\test_zero_uia_suite.py --exe <pack>\snapmaker-orca.exe --out <out-dir> --lane all
+
+# 7. Focused live GUI bug regression suite (M-363, V25-284, V25-293)
+python python\tests\test_live_bugs.py --exe <pack>\snapmaker-orca.exe --out <out-dir>
 ```
 
 ---
@@ -62,10 +64,11 @@ python python\tests\test_live_bugs.py --exe <pack>\snapmaker-orca.exe
 
 - `cmake/inject.cmake` — Zero-patch CMake `DEFER` injector into `libslic3r_gui` & `Snapmaker_Orca`.
 - `patches/apply_hooks.py` — Idempotent ~40-line `#ifdef ORCA_TEST_BRIDGE` anchor applier (`GUI_App.cpp`, `NotificationManager.hpp`).
-- `cpp/` — Loopback HTTP JSON-RPC middleware (`127.0.0.1`, activated only by `ORCA_TEST_BRIDGE_PORT`, dispatched to wx main thread via `CallAfter`).
-- `python/orca_bridge/` — Zero-dependency Python client (`OrcaBridgeClient`), isolated session launcher (`OrcaSession`), and Win32 `PrintWindow` visual fallback (`desktop_helper.py`).
-- `python/model_factory/` — Parametric CAD/mesh/dirty-mesh generator (`build123d` + `trimesh` + `manifold3d` + `numpy`) with SHA-256 disk cache and geometry pre-flight checks.
-- `python/config_factory/` — Unified 4-layer config patcher (`CaseOverrides`: printer / print / filament slots / per-object) + `.gcode.3mf` effective-config verifier.
-- `python/tests/` — Mock SDK tests (`smoke_and_bugs.py`) and live GUI regression suite (`test_live_bugs.py`).
+- `cpp/` — Loopback HTTP JSON-RPC middleware (`127.0.0.1`, 29 endpoints, activated only by `ORCA_TEST_BRIDGE_PORT`, dispatched to wx main thread via `CallAfter`, with 250ms Universal Modal Dialog Guard).
+- `python/orca_bridge/` — `OrcaBridgeClient`, `OrcaSession`, headless `OrcaCliRunner`, `UserModeUIDriver` (`uia_driver.py`), and Win32 `PrintWindow` helper (`desktop_helper.py`).
+- `python/gcode_analyzer/` — Pure-Python modal G-code parser (`G0/G1/G2/G3`, `G90/G91`, `M82/M83`, `G92`, roles, toolchanges, scarf/vase/ironing/support-Z/skirt checks, semantic fingerprint).
+- `python/model_factory/` — Parametric CAD/mesh/dirty-mesh/colored-OBJ generator (`build123d` + `trimesh` + `manifold3d` + `numpy`) + native Snapmaker `.3mf` assembly builder (`assembly_3mf.py`) with SHA-256 disk cache.
+- `python/config_factory/` — Unified 4-layer config patcher (`CaseOverrides`: printer / print / filament slots / per-object), recursive profile inheritance flattener, and `.gcode.3mf` effective-config verifier.
+- `python/tests/` — Offline tests (`test_unit_core.py`, `smoke_and_bugs.py`), live GUI regression (`test_live_bugs.py`), and full 22-case 3-layer suite (`test_zero_uia_suite.py`).
 - `scripts/` — Out-of-tree worktree builder (`build_test_pack.ps1`) and Windows interactive desktop runner (`run_interactive_session.ps1`).
 - `.agents/skills/orca-bug-testing/` — Full agent runbook for Feishu cases and Git Issue/PR verification.
