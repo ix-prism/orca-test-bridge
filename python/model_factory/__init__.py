@@ -1,25 +1,36 @@
-"""Parametric geometry fixture factory with deterministic hashing & validation."""
+"""Parametric geometry & dirty-mesh fixture factory for Snapmaker Orca testing."""
 
-from .base import GeneratedFixture, FixtureCache, validate_mesh_file
+from .assembly_3mf import AssemblyPart, build_orca_3mf
+from .base import FixtureCache, GeneratedFixture, validate_mesh_file
 from .recipes import (
     build_box,
-    build_multi_cube_grid,
-    build_overhang_cantilever,
     build_bridge_span,
-    build_stepped_thin_wall,
+    build_colored_obj_cube,
+    build_counterbore_block,
     build_cylinder_arc,
     build_dirty_mesh,
+    build_multi_cube_grid,
+    build_overhang_cantilever,
+    build_stepped_overhang_pedestal,
+    build_stepped_thin_wall,
+    build_sub_layer_sheet,
 )
 
 __all__ = [
-    "GeneratedFixture",
+    "AssemblyPart",
     "FixtureCache",
-    "validate_mesh_file",
+    "GeneratedFixture",
     "build_box",
-    "build_multi_cube_grid",
-    "build_overhang_cantilever",
     "build_bridge_span",
-    "build_stepped_thin_wall",
+    "build_colored_obj_cube",
+    "build_counterbore_block",
     "build_cylinder_arc",
     "build_dirty_mesh",
+    "build_multi_cube_grid",
+    "build_orca_3mf",
+    "build_overhang_cantilever",
+    "build_stepped_overhang_pedestal",
+    "build_stepped_thin_wall",
+    "build_sub_layer_sheet",
+    "validate_mesh_file",
 ]

@@ -403,3 +403,181 @@ def build_dirty_mesh(
         _make,
         allow_non_manifold=True,
     )
+
+
+def build_sub_layer_sheet(
+    size_xy: float = 20.0,
+    thickness_z: float = 0.002,
+    cache_dir: Path | None = None,
+) -> GeneratedFixture:
+    """Ultra-thin sub-layer closed sheet for V25-297 (raft + precise_z_height empty-layer crash test)."""
+    params = {"size_xy": size_xy, "thickness_z": thickness_z}
+
+    def _make(out_path: Path) -> dict[str, Any]:
+        mesh = trimesh.creation.box(extents=[size_xy, size_xy, thickness_z])
+        _seat_z_zero(mesh)
+        mesh.export(str(out_path))
+        return {"size": [size_xy, size_xy, thickness_z], "top_z": thickness_z, "engine": "trimesh"}
+
+    return FixtureCache(cache_dir).get_or_build("sub_layer_sheet", "1.0", params, "stl", _make)
+
+
+def build_counterbore_block(
+    size_xy: float = 24.0,
+    height: float = 12.0,
+    through_radius: float = 3.0,
+    bore_radius: float = 6.5,
+    bore_depth: float = 5.0,
+    cache_dir: Path | None = None,
+) -> GeneratedFixture:
+    """Block with bottom counterbore hole for M-350 (PR #13956) & V25-267 (PR #15100) counterbore bridging."""
+    params = {
+        "size_xy": size_xy,
+        "height": height,
+        "through_radius": through_radius,
+        "bore_radius": bore_radius,
+        "bore_depth": bore_depth,
+    }
+
+    def _make(out_path: Path) -> dict[str, Any]:
+        if _has_build123d():
+            from build123d import Box, BuildPart, Cylinder, Locations, Mode, export_stl
+
+            with BuildPart() as part:
+                with Locations((0.0, 0.0, height / 2.0)):
+                    Box(size_xy, size_xy, height)
+                with Locations((0.0, 0.0, height / 2.0)):
+                    Cylinder(radius=through_radius, height=height + 2.0, mode=Mode.SUBTRACT)
+                with Locations((0.0, 0.0, bore_depth / 2.0)):
+                    Cylinder(radius=bore_radius, height=bore_depth + 0.1, mode=Mode.SUBTRACT)
+            export_stl(part.part, str(out_path), tolerance=0.01, angular_tolerance=0.1)
+            engine = "build123d"
+        else:
+            blk = trimesh.creation.box(extents=[size_xy, size_xy, height])
+            blk.apply_translation([0.0, 0.0, height / 2.0])
+            c_thru = trimesh.creation.cylinder(radius=through_radius, height=height + 2.0, sections=48)
+            c_thru.apply_translation([0.0, 0.0, height / 2.0])
+            c_bore = trimesh.creation.cylinder(radius=bore_radius, height=bore_depth + 0.2, sections=48)
+            c_bore.apply_translation([0.0, 0.0, bore_depth / 2.0 - 0.1])
+            mesh = trimesh.boolean.difference([blk, c_thru, c_bore], engine="manifold")
+            _seat_z_zero(mesh)
+            mesh.export(str(out_path))
+            engine = "trimesh+manifold"
+
+        return {
+            "counterbore_bridge_z": round(bore_depth, 4),
+            "through_radius": through_radius,
+            "bore_radius": bore_radius,
+            "top_z": height,
+            "engine": engine,
+        }
+
+    return FixtureCache(cache_dir).get_or_build("counterbore_block", "1.0", params, "stl", _make)
+
+
+def build_stepped_overhang_pedestal(
+    base_xy: float = 36.0,
+    base_height: float = 4.0,
+    pillar_xy: float = 8.0,
+    gap_height: float = 10.0,
+    roof_xy: float = 28.0,
+    roof_thickness: float = 4.0,
+    cache_dir: Path | None = None,
+) -> GeneratedFixture:
+    """
+    Wide pedestal + off-center pillar + overhanging roof directly above pedestal top surface.
+    Ideal for M-296 (PR #14128) tree support resting on model top surface & M-312 support-Z checks.
+    """
+    params = {
+        "base_xy": base_xy,
+        "base_height": base_height,
+        "pillar_xy": pillar_xy,
+        "gap_height": gap_height,
+        "roof_xy": roof_xy,
+        "roof_thickness": roof_thickness,
+    }
+
+    def _make(out_path: Path) -> dict[str, Any]:
+        pillar_x = -base_xy / 2.0 + pillar_xy / 2.0 + 2.0
+        roof_x = pillar_x + roof_xy / 2.0 - pillar_xy / 2.0
+        roof_z0 = base_height + gap_height
+        top_z = roof_z0 + roof_thickness
+
+        if _has_build123d():
+            from build123d import Box, BuildPart, Locations, export_stl
+
+            with BuildPart() as part:
+                with Locations((0.0, 0.0, base_height / 2.0)):
+                    Box(base_xy, base_xy, base_height)
+                with Locations((pillar_x, 0.0, base_height + gap_height / 2.0)):
+                    Box(pillar_xy, pillar_xy, gap_height)
+                with Locations((roof_x, 0.0, roof_z0 + roof_thickness / 2.0)):
+                    Box(roof_xy, roof_xy * 0.6, roof_thickness)
+            export_stl(part.part, str(out_path), tolerance=0.01, angular_tolerance=0.1)
+            engine = "build123d"
+        else:
+            b = trimesh.creation.box(extents=[base_xy, base_xy, base_height])
+            b.apply_translation([0.0, 0.0, base_height / 2.0])
+            p = trimesh.creation.box(extents=[pillar_xy, pillar_xy, gap_height])
+            p.apply_translation([pillar_x, 0.0, base_height + gap_height / 2.0])
+            r = trimesh.creation.box(extents=[roof_xy, roof_xy * 0.6, roof_thickness])
+            r.apply_translation([roof_x, 0.0, roof_z0 + roof_thickness / 2.0])
+            mesh = trimesh.boolean.union([b, p, r], engine="manifold")
+            _seat_z_zero(mesh)
+            mesh.export(str(out_path))
+            engine = "trimesh+manifold"
+
+        return {
+            "pedestal_top_z": base_height,
+            "overhang_bottom_z": roof_z0,
+            "top_z": top_z,
+            "engine": engine,
+        }
+
+    return FixtureCache(cache_dir).get_or_build("stepped_overhang_pedestal", "1.0", params, "stl", _make)
+
+
+def build_colored_obj_cube(
+    size: float = 20.0,
+    colors_rgb: tuple[tuple[int, int, int], ...] = (
+        (255, 128, 0),   # Orange -> slot 1
+        (0, 174, 66),    # Green  -> slot 2
+        (0, 120, 215),   # Blue   -> slot 3
+        (229, 57, 53),   # Red    -> slot 4
+    ),
+    cache_dir: Path | None = None,
+) -> GeneratedFixture:
+    """
+    Generates a watertight Wavefront .obj with per-vertex RGB colors (v x y z r g b)
+    banded across the 4 vertical faces so Snapmaker Orca's OBJ color-import pipeline
+    extracts distinct multi-color clusters for zero-UIA color-matching tests.
+    """
+    params = {"size": size, "colors_rgb": [list(c) for c in colors_rgb]}
+
+    def _make(out_path: Path) -> dict[str, Any]:
+        # Subdivide a box slightly so vertices clearly belong to 4 distinct quadrants in XY
+        mesh = trimesh.creation.box(extents=[size, size, size])
+        _seat_z_zero(mesh)
+        mesh = mesh.subdivide().subdivide()
+
+        verts = mesh.vertices
+        faces = mesh.faces
+        lines = ["# Parametric vertex-colored OBJ for zero-UIA color matching tests"]
+        for vx, vy, vz in verts:
+            # Quadrant -> 4 distinct colors
+            q = (0 if vx >= 0 else 1) + (0 if vy >= 0 else 2)
+            r, g, b = colors_rgb[q % len(colors_rgb)]
+            lines.append(f"v {vx:.5f} {vy:.5f} {vz:.5f} {r / 255.0:.4f} {g / 255.0:.4f} {b / 255.0:.4f}")
+        for f0, f1, f2 in faces:
+            lines.append(f"f {int(f0) + 1} {int(f1) + 1} {int(f2) + 1}")
+        out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        return {
+            "size": [size, size, size],
+            "colors_rgb": [list(c) for c in colors_rgb],
+            "vertices": int(len(verts)),
+            "faces": int(len(faces)),
+            "engine": "trimesh+obj-vcolor",
+        }
+
+    return FixtureCache(cache_dir).get_or_build("colored_obj_cube", "1.0", params, "obj", _make)

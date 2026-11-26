@@ -4,9 +4,18 @@
 // Include httplib BEFORE any headers that might pull <windows.h> without winsock2.
 #include "httplib.h"
 
+#ifdef _WIN32
+#include <psapi.h>
+#pragma comment(lib, "psapi.lib")
+#endif
+
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
+#include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -15,22 +24,36 @@
 #include <thread>
 #include <vector>
 
+#include <boost/filesystem.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/log/trivial.hpp>
 #include <nlohmann/json.hpp>
 
+#include <wx/button.h>
+#include <wx/checkbox.h>
+#include <wx/choice.h>
+#include <wx/event.h>
+#include <wx/spinctrl.h>
+#include <wx/textctrl.h>
+#include <wx/toplevel.h>
+#include <wx/window.h>
+
 #include "libslic3r/Config.hpp"
+#include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/Utils.hpp"
 #include "libslic3r/calib.hpp"
 
 #include "slic3r/GUI/Camera.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
+#include "slic3r/GUI/MixedColorMatchHelpers.hpp"
 #include "slic3r/GUI/NotificationManager.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
@@ -391,10 +414,206 @@ void register_routes(httplib::Server& srv)
                 obj->volumes[vol_idx]->config.set_key_value("extruder", new ConfigOptionInt(ext_1b));
             } else {
                 obj->config.set_key_value("extruder", new ConfigOptionInt(ext_1b));
+                // Match GUI_ObjectList::set_extruder_for_selected_items: clear MODEL_PART overrides
+                for (ModelVolume* mv : obj->volumes) {
+                    if (mv && mv->type() == ModelVolumeType::MODEL_PART && mv->config.has("extruder"))
+                        mv->config.erase("extruder");
+                }
             }
             plater->changed_object(static_cast<int>(obj_idx));
             plater->update();
+            plater->notify_filament_usage_changed();
             return {{"ok", true}, {"object_index", obj_idx}, {"volume_index", vol_idx}, {"extruder", ext_1b}};
+        });
+    }));
+
+    // 6b. Delete object
+    srv.Post("/object/delete", wrap_handler([](const httplib::Request& req) -> json {
+        const json body      = parse_json_body(req);
+        const size_t obj_idx = body.at("object_index").get<size_t>();
+        return run_on_main_thread([obj_idx]() -> json {
+            auto* plater = require_plater();
+            if (obj_idx >= plater->model().objects.size())
+                throw std::out_of_range("object_index out of range");
+            plater->remove(obj_idx);
+            plater->notify_filament_usage_changed();
+            plater->update();
+            return {{"ok", true}, {"object_count", plater->model().objects.size()}};
+        });
+    }));
+
+    // 6c. Add / clone an instance of an existing object (no CloneDialog modal)
+    srv.Post("/object/add_instance", wrap_handler([](const httplib::Request& req) -> json {
+        const json body      = parse_json_body(req);
+        const size_t obj_idx = body.at("object_index").get<size_t>();
+        return run_on_main_thread([obj_idx, body]() -> json {
+            auto* plater  = require_plater();
+            auto& objects = plater->model().objects;
+            if (obj_idx >= objects.size() || !objects[obj_idx] || objects[obj_idx]->instances.empty())
+                throw std::out_of_range("object_index out of range or has no base instance");
+            ModelObject*   obj  = objects[obj_idx];
+            ModelInstance* inst = obj->add_instance(*obj->instances.front());
+            if (body.contains("offset")) {
+                auto v = body.at("offset").get<std::vector<double>>();
+                if (v.size() != 3) throw std::invalid_argument("offset must have 3 elements");
+                inst->set_offset(Vec3d(v[0], v[1], v[2]));
+            }
+            if (body.contains("rotation")) {
+                auto v = body.at("rotation").get<std::vector<double>>();
+                if (v.size() != 3) throw std::invalid_argument("rotation must have 3 elements");
+                inst->set_rotation(Vec3d(v[0], v[1], v[2]));
+            }
+            if (body.contains("scale")) {
+                auto v = body.at("scale").get<std::vector<double>>();
+                if (v.size() != 3) throw std::invalid_argument("scale must have 3 elements");
+                inst->set_scaling_factor(Vec3d(v[0], v[1], v[2]));
+            }
+            const int new_inst_idx = static_cast<int>(obj->instances.size() - 1);
+            obj->invalidate_bounding_box();
+            if (GUI::PartPlate* plate = plater->get_partplate_list().get_curr_plate()) {
+                plate->add_instance(static_cast<int>(obj_idx), new_inst_idx, false);
+            }
+            plater->changed_object(static_cast<int>(obj_idx));
+            plater->update();
+            return {
+                {"ok", true},
+                {"object_index", obj_idx},
+                {"instance_index", new_inst_idx},
+                {"instance_count", obj->instances.size()},
+            };
+        });
+    }));
+
+    // 6d. Add primitive modifier / negative / support-enforcer / support-blocker / part volume
+    srv.Post("/object/add_primitive_volume", wrap_handler([](const httplib::Request& req) -> json {
+        const json body      = parse_json_body(req);
+        const size_t obj_idx = body.at("object_index").get<size_t>();
+        return run_on_main_thread([obj_idx, body]() -> json {
+            auto* plater  = require_plater();
+            auto& objects = plater->model().objects;
+            if (obj_idx >= objects.size() || !objects[obj_idx])
+                throw std::out_of_range("object_index out of range");
+
+            const std::string shape = body.value("shape", "box"); // "box" | "cylinder"
+            const std::string vtype = body.value("volume_type", "modifier");
+            ModelVolumeType mvt = ModelVolumeType::PARAMETER_MODIFIER;
+            if (vtype == "part" || vtype == "model_part")
+                mvt = ModelVolumeType::MODEL_PART;
+            else if (vtype == "negative" || vtype == "negative_volume")
+                mvt = ModelVolumeType::NEGATIVE_VOLUME;
+            else if (vtype == "support_enforcer")
+                mvt = ModelVolumeType::SUPPORT_ENFORCER;
+            else if (vtype == "support_blocker")
+                mvt = ModelVolumeType::SUPPORT_BLOCKER;
+            else if (vtype == "modifier" || vtype == "parameter_modifier")
+                mvt = ModelVolumeType::PARAMETER_MODIFIER;
+            else
+                throw std::invalid_argument("Unsupported volume_type: " + vtype);
+
+            TriangleMesh mesh;
+            if (shape == "cylinder") {
+                const double r = body.value("radius", 5.0);
+                const double h = body.value("height", 5.0);
+                mesh = make_cylinder(r, h);
+            } else {
+                auto sz = body.value("size", std::vector<double>{10.0, 10.0, 10.0});
+                if (sz.size() != 3) throw std::invalid_argument("size must have 3 elements");
+                mesh = make_cube(sz[0], sz[1], sz[2]);
+            }
+            ModelObject* obj = objects[obj_idx];
+            ModelVolume* vol = obj->add_volume(std::move(mesh), mvt, /*modify_to_center_geometry=*/true);
+            vol->name = body.value("name", vtype + "_" + shape);
+            if (body.contains("offset")) {
+                auto off = body.at("offset").get<std::vector<double>>();
+                if (off.size() != 3) throw std::invalid_argument("offset must have 3 elements");
+                vol->set_offset(Vec3d(off[0], off[1], off[2]));
+            }
+            if (body.contains("extruder")) {
+                vol->config.set_key_value("extruder", new ConfigOptionInt(body.at("extruder").get<int>()));
+            }
+            if (body.contains("config") && body.at("config").is_object()) {
+                DynamicPrintConfig delta = vol->config.get();
+                for (auto it = body.at("config").begin(); it != body.at("config").end(); ++it) {
+                    const std::string raw = it.value().is_string() ? it.value().get<std::string>() : it.value().dump();
+                    delta.set_deserialize_strict(it.key(), raw);
+                }
+                vol->config.apply(delta);
+            }
+
+            obj->invalidate_bounding_box();
+            plater->changed_object(static_cast<int>(obj_idx));
+            plater->update();
+            plater->notify_filament_usage_changed();
+            return {
+                {"ok", true},
+                {"object_index", obj_idx},
+                {"volume_index", obj->volumes.size() - 1},
+                {"volume_count", obj->volumes.size()},
+                {"volume_type", static_cast<int>(mvt)},
+            };
+        });
+    }));
+
+    // 6e. Set config overrides on a specific volume/modifier
+    srv.Post("/object/set_volume_config", wrap_handler([](const httplib::Request& req) -> json {
+        const json body      = parse_json_body(req);
+        const size_t obj_idx = body.at("object_index").get<size_t>();
+        const size_t vol_idx = body.at("volume_index").get<size_t>();
+        const json values    = body.at("values");
+        return run_on_main_thread([obj_idx, vol_idx, values]() -> json {
+            auto* plater  = require_plater();
+            auto& objects = plater->model().objects;
+            if (obj_idx >= objects.size() || !objects[obj_idx])
+                throw std::out_of_range("object_index out of range");
+            ModelObject* obj = objects[obj_idx];
+            if (vol_idx >= obj->volumes.size() || !obj->volumes[vol_idx])
+                throw std::out_of_range("volume_index out of range");
+
+            ModelVolume* vol = obj->volumes[vol_idx];
+            DynamicPrintConfig delta = vol->config.get();
+            for (auto it = values.begin(); it != values.end(); ++it) {
+                const std::string raw = it.value().is_string() ? it.value().get<std::string>() : it.value().dump();
+                delta.set_deserialize_strict(it.key(), raw);
+            }
+            vol->config.apply(delta);
+            plater->changed_object(static_cast<int>(obj_idx));
+            plater->update();
+            return {{"ok", true}, {"object_index", obj_idx}, {"volume_index", vol_idx}};
+        });
+    }));
+
+    // 6f. Set height-range modifiers (layer_config_ranges) on an object
+    srv.Post("/object/set_layer_range", wrap_handler([](const httplib::Request& req) -> json {
+        const json body      = parse_json_body(req);
+        const size_t obj_idx = body.at("object_index").get<size_t>();
+        const bool clear_all = body.value("clear", false);
+        const json ranges    = body.value("ranges", json::array());
+        return run_on_main_thread([obj_idx, clear_all, ranges]() -> json {
+            auto* plater  = require_plater();
+            auto& objects = plater->model().objects;
+            if (obj_idx >= objects.size() || !objects[obj_idx])
+                throw std::out_of_range("object_index out of range");
+
+            ModelObject* obj = objects[obj_idx];
+            if (clear_all)
+                obj->layer_config_ranges.clear();
+            for (const auto& r : ranges) {
+                const double z_min = r.at("min_z").get<double>();
+                const double z_max = r.at("max_z").get<double>();
+                ModelConfig mc;
+                if (r.contains("values") && r.at("values").is_object()) {
+                    DynamicPrintConfig delta;
+                    for (auto it = r.at("values").begin(); it != r.at("values").end(); ++it) {
+                        const std::string raw = it.value().is_string() ? it.value().get<std::string>() : it.value().dump();
+                        delta.set_deserialize_strict(it.key(), raw);
+                    }
+                    mc.apply(delta);
+                }
+                obj->layer_config_ranges[{z_min, z_max}] = std::move(mc);
+            }
+            plater->changed_object(static_cast<int>(obj_idx));
+            plater->update();
+            return {{"ok", true}, {"object_index", obj_idx}, {"range_count", obj->layer_config_ranges.size()}};
         });
     }));
 
@@ -462,26 +681,46 @@ void register_routes(httplib::Server& srv)
         });
     }));
 
-    // 8. Read active effective config values
+    // 8. Read active effective config values (defaults to PresetBundle::full_config() so all scopes resolve)
     srv.Post("/config/get", wrap_handler([](const httplib::Request& req) -> json {
-        const json body = parse_json_body(req);
+        const json body                     = parse_json_body(req);
         const std::vector<std::string> keys = body.at("keys").get<std::vector<std::string>>();
+        const std::string scope             = body.value("scope", "full"); // "full" | "print" | "printer" | "filament" | "project"
 
-        return run_on_main_thread([keys]() -> json {
+        return run_on_main_thread([keys, scope]() -> json {
+            auto& app    = GUI::wxGetApp();
             auto* plater = require_plater();
-            const DynamicPrintConfig* cfg = plater->config();
+
+            DynamicPrintConfig merged;
+            const DynamicPrintConfig* cfg = nullptr;
+            if (scope == "project") {
+                cfg = plater->config();
+            } else if (scope == "print" && app.preset_bundle) {
+                cfg = &app.preset_bundle->prints.get_edited_preset().config;
+            } else if (scope == "printer" && app.preset_bundle) {
+                cfg = &app.preset_bundle->printers.get_edited_preset().config;
+            } else if (scope == "filament" && app.preset_bundle) {
+                cfg = &app.preset_bundle->filaments.get_edited_preset().config;
+            } else if (app.preset_bundle) {
+                merged = app.preset_bundle->full_config();
+                cfg    = &merged;
+            } else {
+                cfg = plater->config();
+            }
             if (!cfg)
-                throw std::runtime_error("Plater config is null");
+                throw std::runtime_error("Config is null");
 
             json vals = json::object();
             for (const auto& k : keys) {
                 if (cfg->has(k)) {
                     vals[k] = cfg->opt_serialize(k);
+                } else if (plater->config() && plater->config()->has(k)) {
+                    vals[k] = plater->config()->opt_serialize(k);
                 } else {
                     vals[k] = nullptr;
                 }
             }
-            return {{"ok", true}, {"values", std::move(vals)}};
+            return {{"ok", true}, {"scope", scope}, {"values", std::move(vals)}};
         });
     }));
 
@@ -737,6 +976,798 @@ void register_routes(httplib::Server& srv)
             auto* plater = require_plater();
             plater->select_view_3D(tab, no_slice);
             return {{"ok", true}, {"view", tab}, {"preview_shown", plater->is_preview_shown()}};
+        });
+    }));
+
+    // 18. Camera positioning for clean visual verification screenshots
+    srv.Post("/camera/set", wrap_handler([](const httplib::Request& req) -> json {
+        const json body = parse_json_body(req);
+        return run_on_main_thread([body]() -> json {
+            auto* plater = require_plater();
+            if (body.contains("direction")) {
+                plater->select_view(body.at("direction").get<std::string>());
+            }
+            auto& cam = plater->get_camera();
+            if (body.contains("target")) {
+                auto t = body.at("target").get<std::vector<double>>();
+                if (t.size() != 3) throw std::invalid_argument("target must have 3 elements");
+                cam.set_target(Vec3d(t[0], t[1], t[2]));
+            }
+            if (body.contains("zoom")) {
+                cam.set_zoom(body.at("zoom").get<double>());
+            }
+            plater->update();
+            return {{"ok", true}, {"zoom", cam.get_zoom()}};
+        });
+    }));
+
+    // 19. Plates management & per-plate config (V25-251 vase mode, V25-278 by-object sequence, multi-plate)
+    srv.Get("/plates", wrap_handler([](const httplib::Request&) -> json {
+        return run_on_main_thread([]() -> json {
+            auto* plater = require_plater();
+            auto& ppl    = plater->get_partplate_list();
+            json arr     = json::array();
+            for (int i = 0; i < ppl.get_plate_count(); ++i) {
+                GUI::PartPlate* p = ppl.get_plate(i);
+                if (!p) continue;
+                arr.push_back({
+                    {"index", i},
+                    {"name", p->get_plate_name()},
+                    {"selected", i == ppl.get_curr_plate_index()},
+                    {"bed_type", static_cast<int>(p->get_bed_type())},
+                    {"print_sequence", static_cast<int>(p->get_print_seq())},
+                    {"spiral_vase_mode", p->get_spiral_vase_mode()},
+                    {"has_spiral_mode_config", p->has_spiral_mode_config()},
+                    {"slice_result_valid", p->is_slice_result_valid()},
+                    {"object_count", p->get_objects_on_this_plate().size()},
+                });
+            }
+            return {{"ok", true}, {"curr_plate_index", ppl.get_curr_plate_index()}, {"plates", std::move(arr)}};
+        });
+    }));
+
+    srv.Post("/plate/add", wrap_handler([](const httplib::Request& req) -> json {
+        const json body = parse_json_body(req);
+        const bool sel  = body.value("select", true);
+        return run_on_main_thread([sel]() -> json {
+            auto* plater = require_plater();
+            auto& ppl    = plater->get_partplate_list();
+            ppl.create_plate(true);
+            int idx = ppl.get_plate_count() - 1;
+            if (sel)
+                ppl.select_plate(idx);
+            plater->update();
+            return {{"ok", true}, {"plate_index", idx}, {"plate_count", ppl.get_plate_count()}};
+        });
+    }));
+
+    srv.Post("/plate/delete", wrap_handler([](const httplib::Request& req) -> json {
+        const json body = parse_json_body(req);
+        const int idx   = body.value("plate_index", -1);
+        return run_on_main_thread([idx]() -> json {
+            auto* plater = require_plater();
+            int rc = plater->delete_plate(idx);
+            plater->update();
+            return {{"ok", true}, {"rc", rc}, {"plate_count", plater->get_partplate_list().get_plate_count()}};
+        });
+    }));
+
+    srv.Post("/plate/set_config", wrap_handler([](const httplib::Request& req) -> json {
+        const json body = parse_json_body(req);
+        const int idx   = body.value("plate_index", -1);
+        return run_on_main_thread([idx, body]() -> json {
+            auto* plater = require_plater();
+            auto& ppl    = plater->get_partplate_list();
+            int target   = (idx >= 0) ? idx : ppl.get_curr_plate_index();
+            GUI::PartPlate* plate = (target >= 0 && target < ppl.get_plate_count()) ? ppl.get_plate(target) : nullptr;
+            if (!plate)
+                throw std::out_of_range("plate_index out of range");
+
+            if (body.contains("print_sequence")) {
+                const std::string ps = body.at("print_sequence").get<std::string>();
+                if (ps == "by_layer" || ps == "by layer")
+                    plate->set_print_seq(PrintSequence::ByLayer);
+                else if (ps == "by_object" || ps == "by object")
+                    plate->set_print_seq(PrintSequence::ByObject);
+                else
+                    plate->set_print_seq(PrintSequence::ByDefault);
+            }
+            if (body.contains("spiral_mode")) {
+                if (body.at("spiral_mode").is_string() && body.at("spiral_mode").get<std::string>() == "global")
+                    plate->set_spiral_vase_mode(false, true);
+                else
+                    plate->set_spiral_vase_mode(body.at("spiral_mode").get<bool>(), false);
+            }
+            if (body.contains("bed_type")) {
+                plate->set_bed_type(static_cast<BedType>(body.at("bed_type").get<int>()));
+            }
+            if (body.contains("name")) {
+                plate->set_plate_name(body.at("name").get<std::string>());
+            }
+            plater->update();
+            return {
+                {"ok", true},
+                {"plate_index", target},
+                {"print_sequence", static_cast<int>(plate->get_print_seq())},
+                {"spiral_vase_mode", plate->get_spiral_vase_mode()},
+                {"bed_type", static_cast<int>(plate->get_bed_type())},
+            };
+        });
+    }));
+
+    // 20. Per-plate custom G-code markers (pause, color change, toolchange at exact print_z)
+    srv.Get("/plate/custom_gcode", wrap_handler([](const httplib::Request& req) -> json {
+        int idx = -1;
+        if (req.has_param("plate_index"))
+            idx = std::stoi(req.get_param_value("plate_index"));
+        return run_on_main_thread([idx]() -> json {
+            auto* plater = require_plater();
+            int target   = (idx >= 0) ? idx : plater->get_partplate_list().get_curr_plate_index();
+            json items   = json::array();
+            auto it      = plater->model().plates_custom_gcodes.find(target);
+            if (it != plater->model().plates_custom_gcodes.end()) {
+                for (const auto& item : it->second.gcodes) {
+                    items.push_back({
+                        {"print_z", item.print_z},
+                        {"type", static_cast<int>(item.type)},
+                        {"extruder", item.extruder},
+                        {"color", item.color},
+                        {"extra", item.extra},
+                    });
+                }
+            }
+            return {{"ok", true}, {"plate_index", target}, {"items", std::move(items)}};
+        });
+    }));
+
+    srv.Post("/plate/custom_gcode", wrap_handler([](const httplib::Request& req) -> json {
+        const json body      = parse_json_body(req);
+        const int idx        = body.value("plate_index", -1);
+        const bool clear_all = body.value("clear", false);
+        const json items     = body.value("items", json::array());
+        return run_on_main_thread([idx, clear_all, items]() -> json {
+            auto* plater = require_plater();
+            int target   = (idx >= 0) ? idx : plater->get_partplate_list().get_curr_plate_index();
+            auto& info   = plater->model().plates_custom_gcodes[target];
+            if (clear_all)
+                info.gcodes.clear();
+            info.mode = CustomGCode::MultiAsSingle;
+            for (const auto& j : items) {
+                CustomGCode::Item item{};
+                item.print_z  = j.at("print_z").get<double>();
+                item.extruder = j.value("extruder", 1);
+                item.color    = j.value("color", std::string("#FF8000"));
+                item.extra    = j.value("extra", std::string(""));
+                const std::string t = j.value("type", std::string("PausePrint"));
+                if (t == "ColorChange") item.type = CustomGCode::ColorChange;
+                else if (t == "ToolChange") item.type = CustomGCode::ToolChange;
+                else if (t == "Custom") item.type = CustomGCode::Custom;
+                else item.type = CustomGCode::PausePrint;
+                info.gcodes.push_back(std::move(item));
+            }
+            std::sort(info.gcodes.begin(), info.gcodes.end());
+            plater->update();
+            return {{"ok", true}, {"plate_index", target}, {"count", info.gcodes.size()}};
+        });
+    }));
+
+    // 21. Presets & dynamic filament slot controls
+    srv.Get("/presets/list", wrap_handler([](const httplib::Request&) -> json {
+        return run_on_main_thread([]() -> json {
+            auto& app = GUI::wxGetApp();
+            if (!app.preset_bundle)
+                throw std::runtime_error("preset_bundle is null");
+            auto& pb = *app.preset_bundle;
+            json printers = json::array();
+            for (const auto& p : pb.printers) {
+                if (p.is_visible) printers.push_back(p.name);
+            }
+            json prints = json::array();
+            for (const auto& p : pb.prints) {
+                if (p.is_visible && p.is_compatible) prints.push_back(p.name);
+            }
+            json filaments = json::array();
+            for (const auto& p : pb.filaments) {
+                if (p.is_visible && p.is_compatible) filaments.push_back(p.name);
+            }
+            return {
+                {"ok", true},
+                {"active_printer", pb.printers.get_selected_preset_name()},
+                {"active_print", pb.prints.get_selected_preset_name()},
+                {"active_filaments", pb.filament_presets},
+                {"filament_count", pb.filament_presets.size()},
+                {"printers", std::move(printers)},
+                {"prints", std::move(prints)},
+                {"filaments", std::move(filaments)},
+            };
+        });
+    }));
+
+    srv.Post("/presets/select", wrap_handler([](const httplib::Request& req) -> json {
+        const json body        = parse_json_body(req);
+        const std::string kind = body.at("type").get<std::string>(); // "printer" | "print" | "filament"
+        const std::string name = body.at("name").get<std::string>();
+        return run_on_main_thread([kind, name]() -> json {
+            auto& app    = GUI::wxGetApp();
+            auto* plater = require_plater();
+            Preset::Type pt = Preset::TYPE_PRINT;
+            if (kind == "printer") pt = Preset::TYPE_PRINTER;
+            else if (kind == "filament") pt = Preset::TYPE_FILAMENT;
+            else if (kind == "print") pt = Preset::TYPE_PRINT;
+            else throw std::invalid_argument("Unsupported preset type: " + kind);
+
+            GUI::Tab* tab = app.get_tab(pt);
+            if (!tab) throw std::runtime_error("Tab not found for preset type");
+            bool ok = tab->select_preset(name, false, "", true);
+            plater->update();
+            return {{"ok", ok}, {"type", kind}, {"name", name}};
+        });
+    }));
+
+    srv.Post("/filaments/set_count", wrap_handler([](const httplib::Request& req) -> json {
+        const json body     = parse_json_body(req);
+        const size_t target = body.at("count").get<size_t>();
+        if (target < 1 || target > 16)
+            throw std::invalid_argument("filament count must be between 1 and 16");
+        return run_on_main_thread([target]() -> json {
+            auto& app    = GUI::wxGetApp();
+            auto* plater = require_plater();
+            auto& sb     = plater->sidebar();
+            while (app.preset_bundle->filament_presets.size() < target) {
+                const size_t before = app.preset_bundle->filament_presets.size();
+                sb.add_filament();
+                if (app.preset_bundle->filament_presets.size() == before)
+                    break;
+            }
+            while (app.preset_bundle->filament_presets.size() > target) {
+                const size_t before = app.preset_bundle->filament_presets.size();
+                sb.delete_filament(before - 1);
+                if (app.preset_bundle->filament_presets.size() == before)
+                    break;
+            }
+            plater->update();
+            plater->notify_filament_usage_changed();
+            return {
+                {"ok", true},
+                {"filament_count", app.preset_bundle->filament_presets.size()},
+                {"active_filaments", app.preset_bundle->filament_presets},
+            };
+        });
+    }));
+
+    // 22. Additional calibration generators (flowrate, temp, retraction, max_vol_speed, vfa)
+    srv.Post("/calib/run", wrap_handler([](const httplib::Request& req) -> json {
+        const json body        = parse_json_body(req);
+        const std::string kind = body.at("kind").get<std::string>();
+        return run_on_main_thread([kind, body]() -> json {
+            auto* plater = require_plater();
+            if (kind == "flowrate") {
+                const bool is_linear = body.value("is_linear", false);
+                const int  pass      = body.value("pass", 1);
+                plater->calib_flowrate(is_linear, pass);
+            } else {
+                Calib_Params params;
+                params.start = body.value("start", 0.0);
+                params.end   = body.value("end", 10.0);
+                params.step  = body.value("step", 1.0);
+                if (kind == "temp") {
+                    params.mode = CalibMode::Calib_Temp_Tower;
+                    plater->calib_temp(params);
+                } else if (kind == "retraction") {
+                    params.mode = CalibMode::Calib_Retraction_tower;
+                    plater->calib_retraction(params);
+                } else if (kind == "max_vol_speed") {
+                    params.mode = CalibMode::Calib_Vol_speed_Tower;
+                    plater->calib_max_vol_speed(params);
+                } else if (kind == "vfa") {
+                    params.mode = CalibMode::Calib_VFA_Tower;
+                    plater->calib_VFA(params);
+                } else {
+                    throw std::invalid_argument("Unsupported calibration kind: " + kind);
+                }
+            }
+            return {
+                {"ok", true},
+                {"kind", kind},
+                {"object_count", plater->model().objects.size()},
+                {"plate_count", plater->get_partplate_list().get_plate_count()},
+            };
+        }, std::chrono::seconds(60));
+    }));
+
+    // 23. Process & memory telemetry (V25-253 repeat-slice memory leak tracking)
+    srv.Get("/process/metrics", wrap_handler([](const httplib::Request&) -> json {
+        return run_on_main_thread([]() -> json {
+            auto* plater = require_plater();
+            double ws_mb = 0.0, peak_ws_mb = 0.0, priv_mb = 0.0;
+            unsigned long pid = 0;
+#ifdef _WIN32
+            pid = static_cast<unsigned long>(::GetCurrentProcessId());
+            PROCESS_MEMORY_COUNTERS_EX pmc{};
+            if (::GetProcessMemoryInfo(::GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) {
+                ws_mb      = static_cast<double>(pmc.WorkingSetSize) / (1024.0 * 1024.0);
+                peak_ws_mb = static_cast<double>(pmc.PeakWorkingSetSize) / (1024.0 * 1024.0);
+                priv_mb    = static_cast<double>(pmc.PrivateUsage) / (1024.0 * 1024.0);
+            }
+#endif
+            return {
+                {"ok", true},
+                {"pid", pid},
+                {"working_set_mb", ws_mb},
+                {"peak_working_set_mb", peak_ws_mb},
+                {"private_mb", priv_mb},
+                {"object_count", plater->model().objects.size()},
+                {"plate_count", plater->get_partplate_list().get_plate_count()},
+                {"slice_generation", state().slice_generation.load()},
+            };
+        });
+    }));
+
+    // 24. Filament colors & Color Mixing Match (zero-UIA palette & recipe matching)
+    srv.Post("/filaments/set_colors", wrap_handler([](const httplib::Request& req) -> json {
+        const json body = parse_json_body(req);
+        const auto colors = body.at("colors").get<std::vector<std::string>>();
+        if (colors.empty())
+            throw std::invalid_argument("colors must not be empty");
+        return run_on_main_thread([colors]() -> json {
+            auto& app    = GUI::wxGetApp();
+            auto* plater = require_plater();
+            if (!app.preset_bundle)
+                throw std::runtime_error("preset_bundle is null");
+            auto* opt = app.preset_bundle->project_config.option<ConfigOptionStrings>("filament_colour");
+            if (!opt)
+                throw std::runtime_error("filament_colour option not found");
+            opt->values = colors;
+            plater->update_filament_colors_in_full_config();
+            plater->sidebar().update_presets(Preset::TYPE_FILAMENT);
+            plater->update();
+            return {{"ok", true}, {"colors", opt->values}};
+        });
+    }));
+
+    srv.Post("/filaments/color_match", wrap_handler([](const httplib::Request& req) -> json {
+        const json body              = parse_json_body(req);
+        const std::string target_hex = body.at("target_color").get<std::string>();
+        const int min_pct            = body.value("min_component_percent", 0);
+        const int max_pct            = body.value("max_component_percent", 100);
+        const bool check_compat      = body.value("check_compatible", true);
+        return run_on_main_thread([target_hex, min_pct, max_pct, check_compat]() -> json {
+            auto* plater = require_plater();
+            const std::vector<std::string> phys = plater->get_extruder_colors_from_plater_config(nullptr, false);
+            wxColour target_col;
+            if (!GUI::try_parse_color_match_hex(wxString::FromUTF8(target_hex), target_col))
+                throw std::invalid_argument("Invalid target_color hex: " + target_hex);
+            const auto rec = GUI::build_best_color_match_recipe(phys, target_col, min_pct, max_pct, check_compat);
+            return {
+                {"ok", true},
+                {"physical_colors", phys},
+                {"target_color", target_hex},
+                {"valid", rec.valid},
+                {"component_a", rec.component_a},
+                {"component_b", rec.component_b},
+                {"mix_b_percent", rec.mix_b_percent},
+                {"manual_pattern", rec.manual_pattern},
+                {"gradient_component_ids", rec.gradient_component_ids},
+                {"gradient_component_weights", rec.gradient_component_weights},
+                {"preview_color", rec.preview_color.GetAsString(wxC2S_HTML_SYNTAX).ToStdString()},
+                {"delta_e", std::isfinite(rec.delta_e) ? json(rec.delta_e) : json(nullptr)},
+            };
+        });
+    }));
+
+    // 25. Zero-UIA colored OBJ import with programmatic CIELAB nearest-extruder or explicit color matching
+    srv.Post("/project/load_obj_colored", wrap_handler([](const httplib::Request& req) -> json {
+        const json body           = parse_json_body(req);
+        const std::string path    = body.at("path").get<std::string>();
+        const std::string strat   = body.value("strategy", "nearest_lab"); // "nearest_lab" | "explicit" | "single"
+        const int default_ext     = body.value("first_extruder", 1);
+        std::vector<int> explicit_map;
+        if (body.contains("color_to_extruder") && body.at("color_to_extruder").is_array())
+            explicit_map = body.at("color_to_extruder").get<std::vector<int>>();
+
+        return run_on_main_thread([path, strat, default_ext, explicit_map]() -> json {
+            auto* plater = require_plater();
+            const std::vector<std::string> ext_hexes = plater->get_extruder_colors_from_plater_config(nullptr, false);
+            std::vector<GUI::CIELab> ext_labs;
+            ext_labs.reserve(ext_hexes.size());
+            for (const auto& hx : ext_hexes) {
+                wxColour c = GUI::parse_mixed_color(hx);
+                ext_labs.push_back(GUI::sRGB_to_CIELab(c));
+            }
+
+            size_t input_color_count = 0;
+            bool   was_single_color  = false;
+            std::map<unsigned int, int> assigned_counts;
+            json matched_samples = json::array();
+
+            auto obj_color_fun = [&](std::vector<RGBA>& input_colors, bool is_single_color,
+                                     std::vector<unsigned char>& filament_ids, unsigned char& first_extruder_id) {
+                input_color_count = input_colors.size();
+                was_single_color  = is_single_color;
+                filament_ids.resize(input_colors.size(), static_cast<unsigned char>(std::max(1, default_ext)));
+                first_extruder_id = static_cast<unsigned char>(std::max(1, default_ext));
+
+                if (strat == "single" || ext_labs.empty()) {
+                    for (size_t i = 0; i < input_colors.size(); ++i) {
+                        filament_ids[i] = first_extruder_id;
+                        assigned_counts[first_extruder_id]++;
+                    }
+                    return;
+                }
+
+                for (size_t i = 0; i < input_colors.size(); ++i) {
+                    int chosen = std::max(1, default_ext);
+                    if (strat == "explicit" && !explicit_map.empty()) {
+                        chosen = explicit_map[i % explicit_map.size()];
+                    } else {
+                        const auto& c = input_colors[i];
+                        wxColour wc(static_cast<unsigned char>(std::clamp(c[0] * 255.0f, 0.0f, 255.0f)),
+                                    static_cast<unsigned char>(std::clamp(c[1] * 255.0f, 0.0f, 255.0f)),
+                                    static_cast<unsigned char>(std::clamp(c[2] * 255.0f, 0.0f, 255.0f)));
+                        const GUI::CIELab lab = GUI::sRGB_to_CIELab(wc);
+                        double best_de = std::numeric_limits<double>::infinity();
+                        for (size_t k = 0; k < ext_labs.size(); ++k) {
+                            const double de = GUI::delta_e_lab(lab, ext_labs[k]);
+                            if (de < best_de) {
+                                best_de = de;
+                                chosen  = static_cast<int>(k + 1);
+                            }
+                        }
+                        if (matched_samples.size() < 16) {
+                            matched_samples.push_back({
+                                {"index", i},
+                                {"rgb", {wc.Red(), wc.Green(), wc.Blue()}},
+                                {"extruder", chosen},
+                                {"delta_e", best_de},
+                            });
+                        }
+                    }
+                    chosen = std::clamp(chosen, 1, static_cast<int>(std::max<size_t>(1, ext_labs.size())));
+                    filament_ids[i] = static_cast<unsigned char>(chosen);
+                    assigned_counts[chosen]++;
+                }
+                if (!filament_ids.empty())
+                    first_extruder_id = filament_ids.front();
+            };
+
+            Model loaded = Model::read_from_file(
+                path, nullptr, nullptr, LoadStrategy::AddDefaultInstances,
+                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0, obj_color_fun);
+
+            // Persist the color-segmented model to a temp 3MF and import silently via load_files
+            const std::string tmp_3mf_str =
+                (boost::filesystem::path(Slic3r::data_dir()) / "_bridge_obj_colored.3mf").string();
+            StoreParams sp;
+            sp.path     = tmp_3mf_str.c_str();
+            sp.model    = &loaded;
+            sp.config   = nullptr;
+            sp.strategy = SaveStrategy::Silence;
+            const bool saved = store_bbs_3mf(sp);
+            release_PlateData_list(sp.plate_data_list);
+            if (!saved)
+                throw std::runtime_error("Failed to stage colored OBJ into temporary 3MF");
+
+            wxArrayString one;
+            one.Add(wxString::FromUTF8(tmp_3mf_str));
+            plater->load_files(one);
+            plater->notify_filament_usage_changed();
+            plater->update();
+
+            json counts_j = json::object();
+            for (const auto& kv : assigned_counts)
+                counts_j[std::to_string(kv.first)] = kv.second;
+
+            return {
+                {"ok", true},
+                {"path", path},
+                {"strategy", strat},
+                {"extruder_colors", ext_hexes},
+                {"input_color_count", input_color_count},
+                {"is_single_color", was_single_color},
+                {"assigned_extruder_counts", std::move(counts_j)},
+                {"matched_samples", std::move(matched_samples)},
+                {"object_count", plater->model().objects.size()},
+            };
+        }, std::chrono::seconds(90));
+    }));
+
+    // 26. Universal In-Process wxWidgets UI Inspection & Control (ZERO Windows UIA!)
+    auto dump_wx_node = [](auto&& self, wxWindow* w, const std::string& path, int depth, int max_depth,
+                           bool only_visible, const std::string& filter_lower) -> json {
+        if (!w || depth > max_depth)
+            return nullptr;
+        const bool shown = w->IsShownOnScreen();
+        if (only_visible && !shown)
+            return nullptr;
+
+        const std::string cls   = w->GetClassInfo() ? std::string(wxString(w->GetClassInfo()->GetClassName()).utf8_str().data()) : "";
+        const std::string name  = std::string(w->GetName().utf8_str().data());
+        const std::string label = std::string(w->GetLabel().utf8_str().data());
+        const wxRect r          = w->GetScreenRect();
+
+        json node = {
+            {"path", path},
+            {"id", w->GetId()},
+            {"class", cls},
+            {"name", name},
+            {"label", label},
+            {"enabled", w->IsEnabled()},
+            {"shown", shown},
+            {"rect", {r.x, r.y, r.width, r.height}},
+            {"center", {r.x + r.width / 2, r.y + r.height / 2}},
+        };
+
+        if (auto* tc = dynamic_cast<wxTextCtrl*>(w)) {
+            node["value"] = std::string(tc->GetValue().utf8_str().data());
+        } else if (auto* sc = dynamic_cast<wxSpinCtrl*>(w)) {
+            node["value"] = sc->GetValue();
+        } else if (auto* cb = dynamic_cast<wxCheckBox*>(w)) {
+            node["checked"] = cb->GetValue();
+        } else if (auto* ch = dynamic_cast<wxChoice*>(w)) {
+            node["selection"] = ch->GetSelection();
+            node["value"]     = std::string(ch->GetStringSelection().utf8_str().data());
+        }
+
+        json kids = json::array();
+        int idx = 0;
+        for (wxWindow* child : w->GetChildren()) {
+            const std::string cpath = path + "/" + std::to_string(idx++);
+            json cj = self(self, child, cpath, depth + 1, max_depth, only_visible, filter_lower);
+            if (!cj.is_null())
+                kids.push_back(std::move(cj));
+        }
+
+        if (!filter_lower.empty()) {
+            auto contains_icase = [&filter_lower](const std::string& s) {
+                std::string lo = s;
+                std::transform(lo.begin(), lo.end(), lo.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                return lo.find(filter_lower) != std::string::npos;
+            };
+            const bool self_match = contains_icase(cls) || contains_icase(name) || contains_icase(label);
+            if (!self_match && kids.empty())
+                return nullptr;
+        }
+        if (!kids.empty())
+            node["children"] = std::move(kids);
+        return node;
+    };
+
+    auto find_wx_widget = [](const json& query) -> wxWindow* {
+        const std::string q_path  = query.value("path", std::string(""));
+        const int         q_id    = query.value("id", -999999);
+        const std::string q_name  = query.value("name", std::string(""));
+        const std::string q_label = query.value("label", std::string(""));
+        const std::string q_lsub  = query.value("label_contains", std::string(""));
+        const std::string q_cls   = query.value("class", std::string(""));
+        const std::string q_win   = query.value("window_contains", std::string(""));
+        const bool only_vis       = query.value("only_visible", true);
+
+        auto to_lower = [](std::string s) {
+            std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return s;
+        };
+        const std::string lsub_lo = to_lower(q_lsub);
+        const std::string win_lo  = to_lower(q_win);
+
+        // Search in reverse order so active modal dialogs (most recently created TLW) match first
+        std::vector<wxWindow*> tlws;
+        for (wxWindowList::compatibility_iterator node = wxTopLevelWindows.GetFirst(); node; node = node->GetNext()) {
+            if (wxWindow* w = node->GetData())
+                tlws.push_back(w);
+        }
+
+        wxWindow* found = nullptr;
+        auto walk = [&](auto&& self, wxWindow* w, const std::string& path) -> void {
+            if (!w || found)
+                return;
+            if (only_vis && !w->IsShownOnScreen())
+                return;
+
+            const std::string cls   = w->GetClassInfo() ? std::string(wxString(w->GetClassInfo()->GetClassName()).utf8_str().data()) : "";
+            const std::string name  = std::string(w->GetName().utf8_str().data());
+            const std::string label = std::string(w->GetLabel().utf8_str().data());
+
+            bool match = true;
+            if (!q_path.empty() && path != q_path) match = false;
+            if (q_id != -999999 && w->GetId() != q_id) match = false;
+            if (!q_name.empty() && name != q_name) match = false;
+            if (!q_label.empty() && label != q_label) match = false;
+            if (!lsub_lo.empty() && to_lower(label).find(lsub_lo) == std::string::npos) match = false;
+            if (!q_cls.empty() && cls != q_cls) match = false;
+
+            if (match && (!q_path.empty() || q_id != -999999 || !q_name.empty() || !q_label.empty() || !lsub_lo.empty() || !q_cls.empty())) {
+                found = w;
+                return;
+            }
+            int idx = 0;
+            for (wxWindow* child : w->GetChildren()) {
+                self(self, child, path + "/" + std::to_string(idx++));
+                if (found)
+                    return;
+            }
+        };
+
+        for (int ti = static_cast<int>(tlws.size()) - 1; ti >= 0 && !found; --ti) {
+            wxWindow* tlw = tlws[ti];
+            if (!win_lo.empty()) {
+                const std::string t = to_lower(std::string(tlw->GetLabel().utf8_str().data()));
+                if (t.find(win_lo) == std::string::npos)
+                    continue;
+            }
+            walk(walk, tlw, "tlw[" + std::to_string(ti) + "]");
+        }
+        return found;
+    };
+
+    srv.Get("/ui/tree", wrap_handler([dump_wx_node](const httplib::Request& req) -> json {
+        const bool only_vis = req.has_param("only_visible") ? (req.get_param_value("only_visible") != "0") : true;
+        const int max_depth = req.has_param("max_depth") ? std::stoi(req.get_param_value("max_depth")) : 10;
+        std::string filt    = req.has_param("filter") ? req.get_param_value("filter") : "";
+        std::transform(filt.begin(), filt.end(), filt.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+        return run_on_main_thread([dump_wx_node, only_vis, max_depth, filt]() -> json {
+            json windows = json::array();
+            int idx = 0;
+            for (wxWindowList::compatibility_iterator node = wxTopLevelWindows.GetFirst(); node; node = node->GetNext()) {
+                wxWindow* tlw = node->GetData();
+                json j = dump_wx_node(dump_wx_node, tlw, "tlw[" + std::to_string(idx++) + "]", 0, max_depth, only_vis, filt);
+                if (!j.is_null())
+                    windows.push_back(std::move(j));
+            }
+            return {{"ok", true}, {"window_count", windows.size()}, {"windows", std::move(windows)}};
+        });
+    }));
+
+    srv.Post("/ui/click", wrap_handler([find_wx_widget](const httplib::Request& req) -> json {
+        const json body = parse_json_body(req);
+        const std::string mode = body.value("mode", "auto"); // "auto" | "button" | "mouse"
+        return run_on_main_thread([find_wx_widget, body, mode]() -> json {
+            wxWindow* w = find_wx_widget(body);
+            if (!w)
+                throw std::runtime_error("Target wxWindow widget not found for query: " + body.dump());
+            if (!w->IsEnabled())
+                throw std::runtime_error("Target widget is disabled");
+
+            const std::string cls   = w->GetClassInfo() ? std::string(wxString(w->GetClassInfo()->GetClassName()).utf8_str().data()) : "";
+            const std::string label = std::string(w->GetLabel().utf8_str().data());
+
+            if (auto* cb = dynamic_cast<wxCheckBox*>(w); cb && mode != "mouse") {
+                cb->SetValue(!cb->GetValue());
+                wxCommandEvent ev(wxEVT_CHECKBOX, cb->GetId());
+                ev.SetEventObject(cb);
+                ev.SetInt(cb->GetValue() ? 1 : 0);
+                cb->GetEventHandler()->ProcessEvent(ev);
+            } else if (dynamic_cast<wxAnyButton*>(w) && mode != "mouse") {
+                wxCommandEvent ev(wxEVT_BUTTON, w->GetId());
+                ev.SetEventObject(w);
+                w->GetEventHandler()->ProcessEvent(ev);
+            } else if (mode == "button") {
+                wxCommandEvent ev(wxEVT_BUTTON, w->GetId());
+                ev.SetEventObject(w);
+                w->GetEventHandler()->ProcessEvent(ev);
+            } else {
+                // Works on Snapmaker Orca custom-drawn wxWindow widgets (Button, CheckBox, ScalableButton, etc.)
+                const wxSize sz = w->GetClientSize();
+                const wxPoint pt(std::max(1, sz.x / 2), std::max(1, sz.y / 2));
+                wxMouseEvent down(wxEVT_LEFT_DOWN);
+                down.SetEventObject(w);
+                down.SetPosition(pt);
+                down.SetLeftDown(true);
+                w->GetEventHandler()->ProcessEvent(down);
+
+                wxMouseEvent up(wxEVT_LEFT_UP);
+                up.SetEventObject(w);
+                up.SetPosition(pt);
+                up.SetLeftDown(false);
+                w->GetEventHandler()->ProcessEvent(up);
+            }
+            return {{"ok", true}, {"id", w->GetId()}, {"class", cls}, {"label", label}, {"mode", mode}};
+        });
+    }));
+
+    srv.Post("/ui/set_value", wrap_handler([find_wx_widget](const httplib::Request& req) -> json {
+        const json body = parse_json_body(req);
+        return run_on_main_thread([find_wx_widget, body]() -> json {
+            wxWindow* w = find_wx_widget(body);
+            if (!w)
+                throw std::runtime_error("Target wxWindow widget not found");
+            if (auto* tc = dynamic_cast<wxTextCtrl*>(w)) {
+                const std::string val = body.at("value").is_string() ? body.at("value").get<std::string>() : body.at("value").dump();
+                tc->ChangeValue(wxString::FromUTF8(val));
+                wxCommandEvent ev(wxEVT_TEXT, tc->GetId());
+                ev.SetEventObject(tc);
+                ev.SetString(wxString::FromUTF8(val));
+                tc->GetEventHandler()->ProcessEvent(ev);
+                if (body.value("press_enter", true)) {
+                    wxCommandEvent ev2(wxEVT_TEXT_ENTER, tc->GetId());
+                    ev2.SetEventObject(tc);
+                    ev2.SetString(wxString::FromUTF8(val));
+                    tc->GetEventHandler()->ProcessEvent(ev2);
+                }
+                return {{"ok", true}, {"class", "wxTextCtrl"}, {"value", val}};
+            }
+            if (auto* sc = dynamic_cast<wxSpinCtrl*>(w)) {
+                const int val = body.at("value").get<int>();
+                sc->SetValue(val);
+                wxSpinEvent ev(wxEVT_SPINCTRL, sc->GetId());
+                ev.SetEventObject(sc);
+                ev.SetPosition(val);
+                sc->GetEventHandler()->ProcessEvent(ev);
+                return {{"ok", true}, {"class", "wxSpinCtrl"}, {"value", val}};
+            }
+            if (auto* cb = dynamic_cast<wxCheckBox*>(w)) {
+                const bool val = body.at("value").get<bool>();
+                cb->SetValue(val);
+                wxCommandEvent ev(wxEVT_CHECKBOX, cb->GetId());
+                ev.SetEventObject(cb);
+                ev.SetInt(val ? 1 : 0);
+                cb->GetEventHandler()->ProcessEvent(ev);
+                return {{"ok", true}, {"class", "wxCheckBox"}, {"checked", val}};
+            }
+            if (auto* ch = dynamic_cast<wxChoice*>(w)) {
+                if (body.at("value").is_number_integer()) {
+                    ch->SetSelection(body.at("value").get<int>());
+                } else {
+                    ch->SetStringSelection(wxString::FromUTF8(body.at("value").get<std::string>()));
+                }
+                wxCommandEvent ev(wxEVT_CHOICE, ch->GetId());
+                ev.SetEventObject(ch);
+                ev.SetInt(ch->GetSelection());
+                ch->GetEventHandler()->ProcessEvent(ev);
+                return {{"ok", true}, {"class", "wxChoice"}, {"selection", ch->GetSelection()}};
+            }
+            throw std::runtime_error("Unsupported widget type for /ui/set_value");
+        });
+    }));
+
+    // 27. Live C++ Log Inspection & Runtime Log-Level Control
+    srv.Get("/logs", wrap_handler([](const httplib::Request& req) -> json {
+        const size_t tail_n = req.has_param("tail") ? static_cast<size_t>(std::stoul(req.get_param_value("tail"))) : 200;
+        const std::string grep = req.has_param("grep") ? req.get_param_value("grep") : "";
+
+        const boost::filesystem::path log_dir = boost::filesystem::path(Slic3r::data_dir()) / "log";
+        boost::filesystem::path latest_file;
+        std::time_t latest_mtime = 0;
+        if (boost::filesystem::exists(log_dir) && boost::filesystem::is_directory(log_dir)) {
+            for (const auto& entry : boost::filesystem::directory_iterator(log_dir)) {
+                if (!boost::filesystem::is_regular_file(entry.path()))
+                    continue;
+                std::time_t mt = boost::filesystem::last_write_time(entry.path());
+                if (latest_file.empty() || mt >= latest_mtime) {
+                    latest_file  = entry.path();
+                    latest_mtime = mt;
+                }
+            }
+        }
+
+        std::vector<std::string> lines;
+        if (!latest_file.empty()) {
+            std::ifstream ifs(latest_file.string(), std::ios::in);
+            std::string line;
+            while (std::getline(ifs, line)) {
+                if (grep.empty() || line.find(grep) != std::string::npos) {
+                    lines.push_back(line);
+                }
+            }
+        }
+        const size_t total = lines.size();
+        if (lines.size() > tail_n) {
+            lines.erase(lines.begin(), lines.begin() + (lines.size() - tail_n));
+        }
+        return {
+            {"ok", true},
+            {"log_file", latest_file.string()},
+            {"total_matching_lines", total},
+            {"lines", std::move(lines)},
+        };
+    }));
+
+    srv.Post("/logs/level", wrap_handler([](const httplib::Request& req) -> json {
+        const json body = parse_json_body(req);
+        const std::string lvl = body.at("level").get<std::string>(); // "fatal"|"error"|"warning"|"info"|"debug"|"trace"
+        return run_on_main_thread([lvl]() -> json {
+            Slic3r::set_logging_level(Slic3r::level_string_to_boost(lvl));
+            return {{"ok", true}, {"level", lvl}};
         });
     }));
 }

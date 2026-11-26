@@ -167,8 +167,8 @@ class OrcaBridgeClient:
             payload["scale"] = scale
         return self._request("POST", "/object/set_transform", payload)
 
-    def get_config(self, keys: list[str]) -> dict[str, Any]:
-        return self._request("POST", "/config/get", {"keys": keys})["values"]
+    def get_config(self, keys: list[str], scope: str = "full") -> dict[str, Any]:
+        return self._request("POST", "/config/get", {"keys": keys, "scope": scope})["values"]
 
     def set_config(
         self,
@@ -181,7 +181,139 @@ class OrcaBridgeClient:
             payload["filament_index"] = filament_index
         return self._request("POST", "/config/set", payload)
 
-    # --- Plate, Calibration, Slicing ---
+    def delete_object(self, object_index: int) -> dict[str, Any]:
+        return self._request("POST", "/object/delete", {"object_index": object_index})
+
+    def add_instance(
+        self,
+        object_index: int,
+        offset: list[float] | None = None,
+        rotation: list[float] | None = None,
+        scale: list[float] | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"object_index": object_index}
+        if offset is not None:
+            payload["offset"] = offset
+        if rotation is not None:
+            payload["rotation"] = rotation
+        if scale is not None:
+            payload["scale"] = scale
+        return self._request("POST", "/object/add_instance", payload)
+
+    def add_primitive_volume(
+        self,
+        object_index: int,
+        *,
+        volume_type: str = "modifier",
+        shape: str = "box",
+        size: list[float] | None = None,
+        radius: float | None = None,
+        height: float | None = None,
+        offset: list[float] | None = None,
+        name: str | None = None,
+        extruder: int | None = None,
+        config: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "object_index": object_index,
+            "volume_type": volume_type,
+            "shape": shape,
+        }
+        if size is not None:
+            payload["size"] = size
+        if radius is not None:
+            payload["radius"] = radius
+        if height is not None:
+            payload["height"] = height
+        if offset is not None:
+            payload["offset"] = offset
+        if name is not None:
+            payload["name"] = name
+        if extruder is not None:
+            payload["extruder"] = extruder
+        if config is not None:
+            payload["config"] = config
+        return self._request("POST", "/object/add_primitive_volume", payload)
+
+    def set_volume_config(
+        self,
+        object_index: int,
+        volume_index: int,
+        values: dict[str, Any],
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/object/set_volume_config",
+            {"object_index": object_index, "volume_index": volume_index, "values": values},
+        )
+
+    def set_layer_range(
+        self,
+        object_index: int,
+        ranges: list[dict[str, Any]],
+        clear: bool = False,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/object/set_layer_range",
+            {"object_index": object_index, "ranges": ranges, "clear": clear},
+        )
+
+    # --- Plates, Presets, Filaments, Calibration, Slicing ---
+    def plates(self) -> dict[str, Any]:
+        return self._request("GET", "/plates")
+
+    def add_plate(self, select: bool = True) -> dict[str, Any]:
+        return self._request("POST", "/plate/add", {"select": select})
+
+    def delete_plate(self, plate_index: int = -1) -> dict[str, Any]:
+        return self._request("POST", "/plate/delete", {"plate_index": plate_index})
+
+    def set_plate_config(
+        self,
+        plate_index: int = -1,
+        *,
+        print_sequence: str | None = None,
+        spiral_mode: bool | str | None = None,
+        bed_type: int | None = None,
+        name: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"plate_index": plate_index}
+        if print_sequence is not None:
+            payload["print_sequence"] = print_sequence
+        if spiral_mode is not None:
+            payload["spiral_mode"] = spiral_mode
+        if bed_type is not None:
+            payload["bed_type"] = bed_type
+        if name is not None:
+            payload["name"] = name
+        return self._request("POST", "/plate/set_config", payload)
+
+    def get_custom_gcode(self, plate_index: int | None = None) -> dict[str, Any]:
+        q = "" if plate_index is None else "?" + urllib.parse.urlencode({"plate_index": plate_index})
+        return self._request("GET", f"/plate/custom_gcode{q}")
+
+    def set_custom_gcode(
+        self,
+        items: list[dict[str, Any]],
+        plate_index: int = -1,
+        clear: bool = False,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/plate/custom_gcode",
+            {"plate_index": plate_index, "items": items, "clear": clear},
+        )
+
+    def list_presets(self) -> dict[str, Any]:
+        return self._request("GET", "/presets/list")
+
+    def select_preset(self, preset_type: str, name: str) -> dict[str, Any]:
+        return self._request("POST", "/presets/select", {"type": preset_type, "name": name})
+
+    def set_filament_count(self, count: int) -> dict[str, Any]:
+        return self._request("POST", "/filaments/set_count", {"count": count})
+
     def select_plate(self, plate_index: int, need_slice: bool = False) -> dict[str, Any]:
         return self._request(
             "POST",
@@ -191,6 +323,10 @@ class OrcaBridgeClient:
 
     def arrange(self) -> dict[str, Any]:
         return self._request("POST", "/plate/arrange", {}, timeout=90.0)
+
+    def calib_run(self, kind: str, **kwargs: Any) -> dict[str, Any]:
+        payload: dict[str, Any] = {"kind": kind, **kwargs}
+        return self._request("POST", "/calib/run", payload, timeout=90.0)
 
     def calib_pa(
         self,
@@ -241,6 +377,147 @@ class OrcaBridgeClient:
 
     def camera(self) -> dict[str, Any]:
         return self._request("GET", "/camera")
+
+    def set_camera(
+        self,
+        *,
+        direction: str | None = None,
+        zoom: float | None = None,
+        target: list[float] | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {}
+        if direction is not None:
+            payload["direction"] = direction
+        if zoom is not None:
+            payload["zoom"] = zoom
+        if target is not None:
+            payload["target"] = target
+        return self._request("POST", "/camera/set", payload)
+
+    def process_metrics(self) -> dict[str, Any]:
+        return self._request("GET", "/process/metrics")
+
+    # --- Filament Colors, Color Mixing Match & Colored OBJ Import (Zero-UIA) ---
+    def set_filament_colors(self, colors: list[str]) -> dict[str, Any]:
+        return self._request("POST", "/filaments/set_colors", {"colors": colors})
+
+    def color_match(
+        self,
+        target_color: str,
+        *,
+        min_component_percent: int = 0,
+        max_component_percent: int = 100,
+        check_compatible: bool = True,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/filaments/color_match",
+            {
+                "target_color": target_color,
+                "min_component_percent": min_component_percent,
+                "max_component_percent": max_component_percent,
+                "check_compatible": check_compatible,
+            },
+        )
+
+    def load_obj_colored(
+        self,
+        path: str,
+        *,
+        strategy: str = "nearest_lab",
+        first_extruder: int = 1,
+        color_to_extruder: list[int] | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "path": path,
+            "strategy": strategy,
+            "first_extruder": first_extruder,
+        }
+        if color_to_extruder is not None:
+            payload["color_to_extruder"] = color_to_extruder
+        return self._request("POST", "/project/load_obj_colored", payload, timeout=120.0)
+
+    # --- Universal In-Process wxWidgets UI Control (Zero Windows UIA) ---
+    def ui_tree(
+        self,
+        *,
+        only_visible: bool = True,
+        max_depth: int = 10,
+        filter_text: str = "",
+    ) -> dict[str, Any]:
+        params = {"only_visible": "1" if only_visible else "0", "max_depth": str(max_depth)}
+        if filter_text:
+            params["filter"] = filter_text
+        return self._request("GET", "/ui/tree?" + urllib.parse.urlencode(params))
+
+    def ui_click(
+        self,
+        *,
+        path: str = "",
+        widget_id: int | None = None,
+        name: str = "",
+        label: str = "",
+        label_contains: str = "",
+        widget_class: str = "",
+        window_contains: str = "",
+        mode: str = "auto",
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"mode": mode}
+        if path:
+            payload["path"] = path
+        if widget_id is not None:
+            payload["id"] = widget_id
+        if name:
+            payload["name"] = name
+        if label:
+            payload["label"] = label
+        if label_contains:
+            payload["label_contains"] = label_contains
+        if widget_class:
+            payload["class"] = widget_class
+        if window_contains:
+            payload["window_contains"] = window_contains
+        return self._request("POST", "/ui/click", payload)
+
+    def ui_set_value(
+        self,
+        value: Any,
+        *,
+        path: str = "",
+        widget_id: int | None = None,
+        name: str = "",
+        label: str = "",
+        label_contains: str = "",
+        widget_class: str = "",
+        window_contains: str = "",
+        press_enter: bool = True,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"value": value, "press_enter": press_enter}
+        if path:
+            payload["path"] = path
+        if widget_id is not None:
+            payload["id"] = widget_id
+        if name:
+            payload["name"] = name
+        if label:
+            payload["label"] = label
+        if label_contains:
+            payload["label_contains"] = label_contains
+        if widget_class:
+            payload["class"] = widget_class
+        if window_contains:
+            payload["window_contains"] = window_contains
+        return self._request("POST", "/ui/set_value", payload)
+
+    # --- Live C++ Log Inspection & Runtime Log Level ---
+    def logs(self, tail: int = 200, grep: str = "") -> dict[str, Any]:
+        params = {"tail": str(tail)}
+        if grep:
+            params["grep"] = grep
+        return self._request("GET", "/logs?" + urllib.parse.urlencode(params))
+
+    def set_log_level(self, level: str = "info") -> dict[str, Any]:
+        return self._request("POST", "/logs/level", {"level": level})
 
     def select_view(self, view: str = "3D", no_slice: bool = True) -> dict[str, Any]:
         return self._request("POST", "/view/select", {"view": view, "no_slice": no_slice})
