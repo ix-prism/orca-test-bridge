@@ -1,0 +1,13 @@
+# Core runtime (python/orca_bridge/client.py, launcher.py, desktop_helper.py):
+#   Zero external dependencies (Python 3.10+ stdlib only)
+
+# Parametric CAD / mesh / dirty-mesh fixture factory (python/model_factory/):
+#   Verified on Windows x64 Python 3.12 (E5):
+#   numpy==2.5.5, trimesh==5.2.2, manifold3d==3.5.5, build123d==0.13.0
+numpy>=1.26,<3
+trimesh>=4.4
+manifold3d>=2.5
+build123d>=0.8
+
+# Test runner & assertions:
+pytest>=8.0

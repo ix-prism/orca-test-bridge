@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "orca-test-bridge"
+version = "0.2.0"
+description = "Out-of-tree GUI RPC middleware, parametric model factory, and 4-layer config automation for Snapmaker Orca"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+modeling = [
+    "numpy>=1.26,<3",
+    "trimesh>=4.4",
+    "manifold3d>=2.5",
+    "build123d>=0.8",
+]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["python"]

@@ -1,0 +1,186 @@
+"""Process launcher with isolated datadir, ephemeral port/token, and watchdog cleanup."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import pathlib
+import secrets
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+from typing import Sequence
+
+from .client import OrcaBridgeClient
+
+
+DEFAULT_U1_CONF = {
+    "app": {
+        "show_splash_screen": False,
+        "auto_check_update": False,
+        "backup_switch": False,
+        "single_instance": False,
+        "show_hints": False,
+        "show_daily_tips": False,
+        "privacy_policy_isagree": False,
+        "privacy_version": "00.00.00.00",
+        "sync_system_preset": False,
+        "sync_user_preset": False,
+        "version": "01.10.01.50",
+        "region": "China",
+    },
+    "filaments": [
+        "Generic PLA @U1 0.2 nozzle",
+        "Generic PLA @U1 0.4 nozzle",
+        "Generic PLA @U1 0.6 nozzle",
+        "Generic PLA @U1 0.8 nozzle",
+    ],
+    "firstguide": {
+        "finish": True,
+    },
+    "header": "Snapmaker Orca 2.4.2",
+    "models": [
+        {
+            "model": "Snapmaker U1",
+            "nozzle_diameter": "0.2;0.4;0.6;0.8",
+            "vendor": "Snapmaker",
+        }
+    ],
+    "orca_presets": [
+        {
+            "curr_bed_type": "4",
+            "filament": "Generic PLA @U1 0.4 nozzle",
+            "filament_01": "Generic PLA @U1 0.4 nozzle",
+            "filament_02": "Generic PLA @U1 0.4 nozzle",
+            "filament_03": "Generic PLA @U1 0.4 nozzle",
+            "filament_colors": "#FF8000,#00AE42,#0078D7,#E53935",
+            "filament_colour_mode": "0,0,0,0",
+            "filament_multi_colors": "#FF8000,#00AE42,#0078D7,#E53935",
+            "machine": "Snapmaker U1 (0.4 nozzle)",
+            "process": "0.20mm Standard @Snapmaker U1 (0.4 nozzle)",
+        }
+    ],
+    "presets": {
+        "filaments": None,
+        "machine": "Snapmaker U1 (0.4 nozzle)",
+    },
+}
+
+
+def pick_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+class OrcaSession:
+    """Context manager that launches an instrumented Snapmaker Orca GUI instance."""
+
+    def __init__(
+        self,
+        exe_path: str | pathlib.Path,
+        seed_datadir: str | pathlib.Path | None = None,
+        extra_args: Sequence[str] = (),
+        startup_timeout: float = 60.0,
+        settle_seconds: float = 8.0,
+        auto_seed_u1: bool = True,
+        keep_datadir: bool = False,
+    ) -> None:
+        self.exe_path = pathlib.Path(exe_path)
+        self.seed_datadir = pathlib.Path(seed_datadir) if seed_datadir else None
+        self.extra_args = list(extra_args)
+        self.startup_timeout = startup_timeout
+        self.settle_seconds = settle_seconds
+        self.auto_seed_u1 = auto_seed_u1
+        self.keep_datadir = keep_datadir
+
+        self.port: int = 0
+        self.token: str = ""
+        self.datadir: pathlib.Path | None = None
+        self.proc: subprocess.Popen[bytes] | None = None
+        self._stdout_fp = None
+        self._stderr_fp = None
+        self.client: OrcaBridgeClient | None = None
+
+    def __enter__(self) -> OrcaBridgeClient:
+        if not self.exe_path.is_file():
+            raise FileNotFoundError(f"Snapmaker Orca executable not found: {self.exe_path}")
+
+        self.port = pick_free_port()
+        self.token = secrets.token_hex(16)
+        self.datadir = pathlib.Path(tempfile.mkdtemp(prefix="orca_bridge_profile_"))
+
+        if self.seed_datadir and self.seed_datadir.is_dir():
+            shutil.copytree(self.seed_datadir, self.datadir, dirs_exist_ok=True)
+        elif self.auto_seed_u1:
+            conf_path = self.datadir / "Snapmaker_Orca.conf"
+            body = json.dumps(DEFAULT_U1_CONF, indent=4)
+            # AppConfig::load() slices substr(last_pos + 2) expecting a newline + MD5 footer after '}'
+            md5_hex = hashlib.md5(body.encode("utf-8")).hexdigest().upper()
+            conf_path.write_text(f"{body}\n# MD5 checksum {md5_hex}\n", encoding="utf-8")
+
+        env = os.environ.copy()
+        env["ORCA_TEST_BRIDGE_PORT"] = str(self.port)
+        env["ORCA_TEST_BRIDGE_TOKEN"] = self.token
+
+        # Redirect stdout/stderr to files (never unread PIPEs, which can deadlock Windows GUI apps)
+        self._stdout_fp = open(self.datadir / "orca_stdout.log", "wb")
+        self._stderr_fp = open(self.datadir / "orca_stderr.log", "wb")
+
+        cmd = [str(self.exe_path), "--datadir", str(self.datadir), *self.extra_args]
+        self.proc = subprocess.Popen(
+            cmd,
+            env=env,
+            cwd=str(self.exe_path.parent),
+            stdout=self._stdout_fp,
+            stderr=self._stderr_fp,
+        )
+        self.client = OrcaBridgeClient(port=self.port, token=self.token)
+        deadline = time.monotonic() + self.startup_timeout
+        last_err: Exception | None = None
+        while time.monotonic() < deadline:
+            rc = self.proc.poll()
+            if rc is not None:
+                raise RuntimeError(
+                    f"Snapmaker Orca exited prematurely with code {rc} (datadir={self.datadir})"
+                )
+            try:
+                h = self.client.health(timeout=3.0)
+                if h.get("initialized") and h.get("has_plater"):
+                    break
+            except Exception as exc:
+                last_err = exc
+            time.sleep(0.5)
+        else:
+            raise RuntimeError(
+                f"Timed out waiting for Orca bridge readiness on port {self.port}: {last_err}"
+            )
+        if self.settle_seconds > 0:
+            time.sleep(self.settle_seconds)
+        return self.client
+
+    def is_alive(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=10.0)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(timeout=5.0)
+        for fp in (self._stdout_fp, self._stderr_fp):
+            if fp is not None:
+                try:
+                    fp.close()
+                except Exception:
+                    pass
+        self._stdout_fp = None
+        self._stderr_fp = None
+
+        if self.datadir and not self.keep_datadir:
+            shutil.rmtree(self.datadir, ignore_errors=True)

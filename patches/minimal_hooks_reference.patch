@@ -1,0 +1,76 @@
+diff --git a/src/slic3r/GUI/GUI_App.cpp b/src/slic3r/GUI/GUI_App.cpp
+index a06b256f79..15e41acff8 100644
+--- a/src/slic3r/GUI/GUI_App.cpp
++++ b/src/slic3r/GUI/GUI_App.cpp
+@@ -4,6 +4,9 @@
+ #include "GUI_App.hpp"
+ #include "GUI_Init.hpp"
+ #include "WidgetInspector.hpp"
++#ifdef ORCA_TEST_BRIDGE
++#include "orca_test_bridge/BridgeLifecycle.hpp"
++#endif
+ #include "GUI_ObjectList.hpp"
+ #include "GUI_Factories.hpp"
+ #include "slic3r/GUI/UserManager.hpp"
+@@ -2413,6 +2416,9 @@ bool GUI_App::OnInit()
+ int GUI_App::OnExit()
+ {
+     WidgetInspector::disable();
++#ifdef ORCA_TEST_BRIDGE
++    Slic3r::TestBridge::stop();
++#endif
+ 
+     ::Slic3r::SnapLog::v1::SnapLogClient::instance().shutdown();
+ 
+@@ -3052,6 +3058,9 @@ bool GUI_App::on_init_inner()
+     });
+ 
+     WidgetInspector::enable();
++#ifdef ORCA_TEST_BRIDGE
++    Slic3r::TestBridge::start();
++#endif
+ 
+     m_initialized = true;
+ 
+diff --git a/src/slic3r/GUI/NotificationManager.hpp b/src/slic3r/GUI/NotificationManager.hpp
+index bb7e9a39a2..97307a0488 100644
+--- a/src/slic3r/GUI/NotificationManager.hpp
++++ b/src/slic3r/GUI/NotificationManager.hpp
+@@ -311,6 +311,37 @@ public:
+ 	bool update_notifications(GLCanvas3D& canvas);
+ 	// returns number of all notifications shown
+ 	size_t get_notification_count() const;
++#ifdef ORCA_TEST_BRIDGE
++	struct NotificationSnapshot {
++		int type = 0;
++		int level = 0;
++		int state = 0;
++		bool finished = false;
++		std::string text1;
++		std::string text2;
++		std::string ori_text;
++		std::string source_key;
++	};
++	std::vector<NotificationSnapshot> dump_active_notifications() const {
++		std::vector<NotificationSnapshot> out;
++		out.reserve(m_pop_notifications.size());
++		for (const auto& n : m_pop_notifications) {
++			if (!n) continue;
++			NotificationSnapshot s;
++			const auto& d = n->get_data();
++			s.type = static_cast<int>(d.type);
++			s.level = static_cast<int>(d.level);
++			s.state = static_cast<int>(n->get_state());
++			s.finished = n->is_finished();
++			s.text1 = n->get_text1();
++			s.text2 = d.text2;
++			s.ori_text = d.ori_text;
++			s.source_key = d.source_key;
++			out.push_back(std::move(s));
++		}
++		return out;
++	}
++#endif
+ 
+ 
+ 	//BBS Notice
