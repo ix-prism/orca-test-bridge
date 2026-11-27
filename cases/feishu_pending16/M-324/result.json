@@ -1,0 +1,26 @@
+{
+  "walls_2": {
+    "bridge_moves": 84,
+    "bridge_len_mm": 459.08,
+    "inner_wall_moves": 408,
+    "outer_wall_moves": 408
+  },
+  "walls_4_ctrl": {
+    "bridge_moves": 84,
+    "bridge_len_mm": 459.08,
+    "inner_wall_moves": 1225,
+    "outer_wall_moves": 408
+  },
+  "verdict": "PASS",
+  "case_id": "M-324",
+  "lane": "desktop-cli",
+  "ref": "Feishu M-324 (PR #13018)",
+  "wall_ms": 5548.5,
+  "inputs": [
+    "counterbore_block_0168236ae34f15af.stl"
+  ],
+  "outputs": [
+    "m324_walls2.gcode.3mf",
+    "m324_walls4.gcode.3mf"
+  ]
+}

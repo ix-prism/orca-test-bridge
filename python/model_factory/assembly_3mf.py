@@ -42,6 +42,8 @@ DEFAULT_PROJECT_SETTINGS: dict[str, Any] = {
     "printer_settings_id": "Snapmaker U1 (0.4 nozzle)",
     "print_settings_id": "0.20mm Standard @Snapmaker U1 (0.4 nozzle)",
     "curr_bed_type": "Textured PEI Plate",
+    "wipe_tower_x": ["120"],
+    "wipe_tower_y": ["200"],
 }
 
 

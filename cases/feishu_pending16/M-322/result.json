@@ -1,0 +1,29 @@
+{
+  "slotted_counterbore": {
+    "exit_code": 0,
+    "bridge_moves_at_step": 30,
+    "total_bridge_len_mm": 251.92,
+    "max_anchor_past_hole_x_mm": 0.941,
+    "max_anchor_past_hole_y_mm": 0.751
+  },
+  "circular_counterbore": {
+    "exit_code": 0,
+    "bridge_moves_at_step": 54,
+    "total_bridge_len_mm": 240.65,
+    "max_anchor_past_hole_x_mm": 0.849,
+    "max_anchor_past_hole_y_mm": 0.771
+  },
+  "verdict": "PASS",
+  "case_id": "M-322",
+  "lane": "desktop-cli",
+  "ref": "Feishu M-322 (PR #13052)",
+  "wall_ms": 5351.4,
+  "inputs": [
+    "slotted_counterbore_block_c96da4b2123c1947.stl",
+    "counterbore_block_0168236ae34f15af.stl"
+  ],
+  "outputs": [
+    "m322_slot_partial.gcode.3mf",
+    "m322_circ_partial.gcode.3mf"
+  ]
+}

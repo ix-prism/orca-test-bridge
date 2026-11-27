@@ -1,0 +1,125 @@
+{
+  "fw_on": {
+    "g10_count": 233,
+    "g11_count": 232,
+    "arc_moves": 1522,
+    "m73_count": 106,
+    "max_pct_before_100": 95,
+    "pct_jump_to_100": 5,
+    "first_m73_p99_line": 8716,
+    "last_extrusion_line": 8700,
+    "first_p99_line_ratio": 1.0018,
+    "last_m73": {
+      "line_no": 8716,
+      "layer_idx": 50,
+      "p": 100,
+      "r": 0,
+      "raw": "M73 P100 R0"
+    },
+    "m73_sample_tail": [
+      {
+        "line_no": 8161,
+        "layer_idx": 50,
+        "p": 92,
+        "r": 0,
+        "raw": "M73 P92 R0"
+      },
+      {
+        "line_no": 8339,
+        "layer_idx": 50,
+        "p": 93,
+        "r": 0,
+        "raw": "M73 P93 R0"
+      },
+      {
+        "line_no": 8476,
+        "layer_idx": 50,
+        "p": 94,
+        "r": 0,
+        "raw": "M73 P94 R0"
+      },
+      {
+        "line_no": 8596,
+        "layer_idx": 50,
+        "p": 95,
+        "r": 0,
+        "raw": "M73 P95 R0"
+      },
+      {
+        "line_no": 8716,
+        "layer_idx": 50,
+        "p": 100,
+        "r": 0,
+        "raw": "M73 P100 R0"
+      }
+    ]
+  },
+  "fw_off": {
+    "g10_count": 0,
+    "g11_count": 0,
+    "arc_moves": 1522,
+    "m73_count": 109,
+    "max_pct_before_100": 99,
+    "pct_jump_to_100": 1,
+    "first_m73_p99_line": 8559,
+    "last_extrusion_line": 8703,
+    "first_p99_line_ratio": 0.9835,
+    "last_m73": {
+      "line_no": 8719,
+      "layer_idx": 50,
+      "p": 100,
+      "r": 0,
+      "raw": "M73 P100 R0"
+    },
+    "m73_sample_tail": [
+      {
+        "line_no": 8232,
+        "layer_idx": 50,
+        "p": 96,
+        "r": 0,
+        "raw": "M73 P96 R0"
+      },
+      {
+        "line_no": 8401,
+        "layer_idx": 50,
+        "p": 97,
+        "r": 0,
+        "raw": "M73 P97 R0"
+      },
+      {
+        "line_no": 8483,
+        "layer_idx": 50,
+        "p": 98,
+        "r": 0,
+        "raw": "M73 P98 R0"
+      },
+      {
+        "line_no": 8559,
+        "layer_idx": 50,
+        "p": 99,
+        "r": 0,
+        "raw": "M73 P99 R0"
+      },
+      {
+        "line_no": 8719,
+        "layer_idx": 50,
+        "p": 100,
+        "r": 0,
+        "raw": "M73 P100 R0"
+      }
+    ]
+  },
+  "ratio_shift": -0.0183,
+  "verdict": "REPRODUCED",
+  "case_id": "M-307",
+  "lane": "desktop-cli",
+  "ref": "Feishu M-307 (PR #12888)",
+  "wall_ms": 5605.2,
+  "inputs": [
+    "m307_two_cylinders.3mf"
+  ],
+  "outputs": [
+    "m307_fw_retract_on.gcode.3mf",
+    "m307_fw_retract_off.gcode.3mf"
+  ]
+}

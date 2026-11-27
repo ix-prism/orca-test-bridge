@@ -581,3 +581,112 @@ def build_colored_obj_cube(
         }
 
     return FixtureCache(cache_dir).get_or_build("colored_obj_cube", "1.0", params, "obj", _make)
+
+
+def build_island_and_narrow_wall(
+    plateau_size: tuple[float, float, float] = (18.0, 20.0, 4.0),
+    wall_width: float = 2.2,
+    wall_length: float = 18.0,
+    wall_height: float = 10.0,
+    gap_x: float = 6.0,
+    tie_height: float = 1.0,
+    cache_dir: Path | None = None,
+) -> GeneratedFixture:
+    """
+    Unified single-body fixture for V25-256 (PR #16174): a wide flat top plateau adjacent to
+    an independent narrow tall wall on the same layer (Z = plateau_top_z), joined only at the
+    bottom base (Z <= tie_height) so both appear as distinct islands at the plateau's top layer.
+    """
+    params = {
+        "plateau_size": list(plateau_size),
+        "wall_width": wall_width,
+        "wall_length": wall_length,
+        "wall_height": wall_height,
+        "gap_x": gap_x,
+        "tie_height": tie_height,
+    }
+
+    def _make(out_path: Path) -> dict[str, Any]:
+        px, py, pz = plateau_size
+        # Plateau centered around X = -gap_x/2 - px/2; narrow wall around X = +gap_x/2 + wall_width/2
+        p_cx = -(gap_x / 2.0 + px / 2.0)
+        w_cx = gap_x / 2.0 + wall_width / 2.0
+        tie_x0 = p_cx + px / 2.0 - 0.5
+        tie_x1 = w_cx - wall_width / 2.0 + 0.5
+        tie_cx = (tie_x0 + tie_x1) / 2.0
+        tie_len = tie_x1 - tie_x0
+
+        b_plat = trimesh.creation.box(extents=[px, py, pz])
+        b_plat.apply_translation([p_cx, 0.0, pz / 2.0])
+        b_wall = trimesh.creation.box(extents=[wall_width, wall_length, wall_height])
+        b_wall.apply_translation([w_cx, 0.0, wall_height / 2.0])
+        b_tie = trimesh.creation.box(extents=[tie_len, min(py, wall_length) * 0.6, tie_height])
+        b_tie.apply_translation([tie_cx, 0.0, tie_height / 2.0])
+
+        mesh = trimesh.boolean.union([b_plat, b_wall, b_tie], engine="manifold")
+        _seat_z_zero(mesh)
+        bmin, bmax = mesh.bounds
+        cx = float((bmin[0] + bmax[0]) / 2.0)
+        cy = float((bmin[1] + bmax[1]) / 2.0)
+        mesh.apply_translation([-cx, -cy, 0.0])
+        mesh.export(str(out_path))
+
+        wall_x_min = (w_cx - wall_width / 2.0) - cx
+        wall_x_max = (w_cx + wall_width / 2.0) - cx
+        return {
+            "plateau_top_z": pz,
+            "wall_height": wall_height,
+            "wall_width": wall_width,
+            "wall_local_x_range": [round(wall_x_min, 3), round(wall_x_max, 3)],
+            "top_z": wall_height,
+            "engine": "trimesh+manifold",
+        }
+
+    return FixtureCache(cache_dir).get_or_build("island_and_narrow_wall", "1.0", params, "stl", _make)
+
+
+def build_slotted_counterbore_block(
+    size_x: float = 30.0,
+    size_y: float = 24.0,
+    height: float = 12.0,
+    bore_x: float = 16.0,
+    bore_y: float = 8.0,
+    bore_depth: float = 5.0,
+    thru_x: float = 8.0,
+    thru_y: float = 4.0,
+    cache_dir: Path | None = None,
+) -> GeneratedFixture:
+    """
+    Block with rectangular/elongated bottom counterbore pocket for M-322 (PR #13052) partial
+    sacrificial bridge anchor-depth tests and M-324 (PR #13018) 2-wall sacrificial bridge checks.
+    """
+    params = {
+        "size_x": size_x,
+        "size_y": size_y,
+        "height": height,
+        "bore_x": bore_x,
+        "bore_y": bore_y,
+        "bore_depth": bore_depth,
+        "thru_x": thru_x,
+        "thru_y": thru_y,
+    }
+
+    def _make(out_path: Path) -> dict[str, Any]:
+        blk = trimesh.creation.box(extents=[size_x, size_y, height])
+        blk.apply_translation([0.0, 0.0, height / 2.0])
+        c_thru = trimesh.creation.box(extents=[thru_x, thru_y, height + 2.0])
+        c_thru.apply_translation([0.0, 0.0, height / 2.0])
+        c_bore = trimesh.creation.box(extents=[bore_x, bore_y, bore_depth + 0.2])
+        c_bore.apply_translation([0.0, 0.0, bore_depth / 2.0 - 0.1])
+        mesh = trimesh.boolean.difference([blk, c_thru, c_bore], engine="manifold")
+        _seat_z_zero(mesh)
+        mesh.export(str(out_path))
+        return {
+            "counterbore_bridge_z": round(bore_depth, 4),
+            "bore_xy": [bore_x, bore_y],
+            "thru_xy": [thru_x, thru_y],
+            "top_z": height,
+            "engine": "trimesh+manifold",
+        }
+
+    return FixtureCache(cache_dir).get_or_build("slotted_counterbore_block", "1.0", params, "stl", _make)

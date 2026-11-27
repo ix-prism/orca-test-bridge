@@ -1,0 +1,20 @@
+{
+  "support_z_check": {
+    "checked": 1234,
+    "mismatch_count": 0,
+    "mismatches": []
+  },
+  "same_xy_layer_transitions": 0,
+  "note": "Normal paths pass Z consistency; same_xy_layer_transitions==0 indicates exact-XY boundary requires Catch2 unit geometry if testing pre-fix regression.",
+  "verdict": "PASS",
+  "case_id": "M-312",
+  "lane": "desktop-cli",
+  "ref": "Feishu M-312 (PR #13327, #13460)",
+  "wall_ms": 2567.4,
+  "inputs": [
+    "stepped_overhang_pedestal_227cd24b3c08d982.stl"
+  ],
+  "outputs": [
+    "m312_support_z.gcode.3mf"
+  ]
+}

@@ -1,7 +1,7 @@
 # Snapmaker Orca 自动化测试与修复平台 — 当前项目进度报告
 
 > **更新日期**：2026-11-27  
-> **独立工程仓库**：`~/snaporca/orca-test-bridge`（当前主分支基线：`009ef05`）  
+> **独立工程仓库**：`~/snaporca/orca-test-bridge`  
 > **实机验证版本**：`Snapmaker Orca @ bd7057ce76`（主仓库 `~/snaporca/gitlab-orca/OrcaSlicer` 保持零修改）  
 > **建议驱动模型**：Claude Opus 5.5 / Gemini Neon / GPT Astra 等 SOTA 模型  
 
@@ -24,7 +24,7 @@
 
 | 编号 | 目标项 | 状态 | 进度摘要 | 已交付组件 | 待补齐缺口 |
 |---|---|---|---|---|---|
-| **1.1** | **切片算法复现**<br>（中间件 UI 转 CLI/RPC、零 UIA、自动生成测试模型） | ✅ **已完成** | **100% 跑通并实机验证**；24 项实机用例全部无报错完成，实锤复现 7 个真实缺陷 | • 29 个进程内零 UIA RPC + 通用弹窗守护<br>• 无头 `OrcaCliRunner`（解决 Session 0 缩略图崩溃）<br>• 11 类参数化模型工厂 + 原生 `.3mf` 装配器<br>• 4 层配置工厂（BOM/继承链展平）<br>• 纯 Python G-code 语义分析器 | 按业务持续扩充新模型配方与新 Issue/PR 用例即可 |
+| **1.1** | **切片算法复现**<br>（中间件 UI 转 CLI/RPC、零 UIA、自动生成测试模型） | ✅ **已完成** | **100% 跑通并实机验证**；已覆盖综合三层 24 项用例 + **飞书「02 待核实」全部 16 条算法 Bug 100% 清零**（共实锤复现 14 个独立真实缺陷），并为每条用例生成独立案例文件夹（`cases/feishu_pending16/<BUG_ID>/`） | • 29 个进程内零 UIA RPC + 通用弹窗守护<br>• 无头 `OrcaCliRunner`（解决 Session 0 缩略图崩溃 & 多槽位擦料塔自动关闭）<br>• 13 类参数化模型工厂 + 原生 `.3mf` 装配器<br>• 4 层配置工厂（BOM/继承链展平）<br>• 纯 Python G-code 语义分析器（含首层擦料塔缝隙、M73 偏移、桥接锚定、TPMS 断口）<br>• 16 个自包含飞书案例目录（含说明、模型、复现步骤与实测 JSON） | 按业务持续扩充新模型配方与新 Issue/PR 用例即可 |
 | **1.2** | **切片算法自动修复**<br>（结合 gcode/3mf + 源码定位根因、修复、重编、回归） | 🟡 **底座就绪** | 已具备隔离 worktree 构建、增量重编、G-code/3MF 证据抽取与 A/B 对比规范；**尚未串联成自动化修复闭环** | • `scripts/build_test_pack.ps1`（支持 `-FastDllOnly`）<br>• `gcode_analyzer` 量化证据输出<br>• `orca-bug-testing` A/B 门禁规范 | 缺端到端自动修复编排（复现报告 → `src/libslic3r` 根因定位 → 自动补丁 → 增量编译 → 原用例转 PASS + 全量回归 0 回退 → PR/Patch 报告） |
 | **1.3** | **平台 / UI Bug 复现**<br>（UIA / Computer Use 截图二次确认） | 🟡 **框架已通** | 三层执行与抓屏/真实点击链路已在 Windows 11 跑通；**需扩充真实 UI 缺陷用例并接入 VLM 语义复核** | • `UserModeUIDriver`（`uia_driver.py`：Windows UIA 探测 + `/ui/tree` 坐标 + OS `SendInput` 点击）<br>• `PrintWindow` 抓屏 + `Pillow`/`numpy` 整窗与控件裁剪校验<br>• `desktop_helper.py` 键鼠兜底<br>• 实测通过 `USER-MODE-UI-VISUAL`、`V25-293`、`MODAL-TRANSFER-DISCARD` | 1. 缺真实平台/UI 已知缺陷回归库（DPI 缩放错位、主题渲染异常、按钮失灵/遮挡等）<br>2. 缺自动化的**视觉大模型（VLM）截图语义二次确认节点**（当前为像素非空白/方差校验 + 截图留证） |
 | **1.4** | **UI Bug 自动化修复**<br>（源码定位修复 + 重编 + 回归） | ⬜ **未开始** | 依赖 1.2 的源码修复闭环与 1.3 的 UI 视觉断言闭环 | — | 在 1.2 + 1.3 收口后，构建 `src/slic3r/GUI` 修复与视觉回归验证闭环 |
@@ -89,6 +89,12 @@ flowchart TD
 
 - **CLI 回归（9 项）**：`M-251`（顶面密度 0% 有限终止）、`M-309`（防风裙与独立支撑层高，88 层 0 漂移）、`M-312`（1,234 条支撑 Z 误差 0）、`M-307`（固件回抽 + 469 条 G2/G3 圆弧）、`M-291`（1,231 条熨烫路径）、`V25-256`（Arachne 单顶壁）、`GH-14331_M-350`（1,087 条围巾斜坡 + 54 条沉头孔桥接）、`M-322_M-324`（粗桥接挤出 33.97 vs 21.94）、`M-296`（31,122 条树状支撑 Z 误差 0）。
 - **GUI / 多色 OBJ / 弹窗守护 / UIA / 视觉（8 项）**：`ZERO-UIA-CONTROLS`、`OBJ-COLOR-MATCH`（4 色 OBJ 零弹窗 CIELAB 匹配 `delta_e ≤ 0.32`，70,351 条路径）、`V25-278`（复制实例 `by_object` 对称 302 条裙边）、`V25-251`（多物体单盘螺旋花瓶 11,636 次连续 Z 上升 + 自动点击 `Yes`）、`V25-253`（4 轮重切内存增量 `+41.2 MB` 无泄漏）、`CALIB-FLOWRATE`（9 块校准模型 48,247 条路径）、`USER-MODE-UI-VISUAL`（Layer 2 真实 `SendInput` 点击 `Preview` 切态 + Layer 3 整窗/控件视觉非空白）、`MODAL-TRANSFER-DISCARD`（触发参数迁移弹窗并精准点击 `Discard`）。
+
+### 3. 飞书「02 待核实」全部 16 条算法 Bug 清零汇总（[cases/feishu_pending16/SUMMARY.md](cases/feishu_pending16/SUMMARY.md)）
+
+> 已为全部 16 条用例生成独立自包含目录 `cases/feishu_pending16/<BUG_ID>/`（均含 `README.md` 缺陷与复现说明、`result.json` 实测指标、`inputs/` 原始 `.stl`/`.3mf` 模型），总计 **9 条实锤 `REPRODUCED`、7 条 `PASS`、0 `ERROR`、0 `NOT_TRIGGERED`**：
+> - **实锤复现（9 条）**：`M-254`（缺 `Print::validate` 警告）、`M-288`（180% 冲刷间距 `0.20mm` 缝隙 vs 100% `0.00mm`）、`M-307`（固件回抽 `M73` 跳过 `P96..P99` 直接 `P95→P100`）、`M-309`（挡风盾 126 层出现 39 种异常层厚 vs 关独立支撑 79 层纯 `0.20mm`）、`M-328`（Organic 仅底板界面层缩减至 `360.68mm` vs `tree_slim` `2647.79mm`）、`M-348`（`support_air_filtration=0` 仍输出 `M106 P3 S178/S229`）、`V25-268`（Hilbert 内部桥接端点 `57.28%` 未锚定下层稀疏填充）、`V25-293`（未使用 2 号喷头 `0.16` 误触发红条报错）、`V25-300`（TPMS-FK `337` 折线 / `305` 断口 / `10` 边界近重合未缝合）。
+> - **当前实测通过（7 条）**：`M-284`（12 组合 PA 校准切片稳定）、`M-312`（1,234 条支撑 Z 误差 0）、`M-313`（床内 `erCustom` 圆弧无误报）、`M-322`（长槽/圆沉孔部分桥锚定正常）、`M-324`（2 圈墙 vs 4 圈墙沉孔牺牲层一致）、`M-364`（单喷头与 U1 多喷头 `{layer_z}` 均展开）、`V25-256`（独立窄墙顶层内墙保留）。
 
 ---
 

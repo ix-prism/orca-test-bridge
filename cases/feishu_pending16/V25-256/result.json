@@ -1,0 +1,28 @@
+{
+  "narrow_wall_abs_x_range": [
+    145.4,
+    148.6
+  ],
+  "only_one_wall_top_on": {
+    "inner_moves_at_plateau_top": 15,
+    "outer_moves_at_plateau_top": 12,
+    "inner_moves_above_top": 25
+  },
+  "only_one_wall_top_off": {
+    "inner_moves_at_plateau_top": 15,
+    "outer_moves_at_plateau_top": 12,
+    "inner_moves_above_top": 25
+  },
+  "verdict": "PASS",
+  "case_id": "V25-256",
+  "lane": "desktop-cli",
+  "ref": "Feishu V25-256 (PR #16174)",
+  "wall_ms": 5000.8,
+  "inputs": [
+    "island_and_narrow_wall_cbc80d660381e5d8.stl"
+  ],
+  "outputs": [
+    "v25_256_one_wall_on.gcode.3mf",
+    "v25_256_one_wall_off.gcode.3mf"
+  ]
+}

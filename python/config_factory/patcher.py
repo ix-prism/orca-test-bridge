@@ -144,9 +144,18 @@ def materialize_cli_profiles(
     machine_out = _patch_json(base_machine, out_dir / "machine_override.json", overrides.printer)
     process_out = _patch_json(base_process, out_dir / "process_override.json", overrides.print)
 
+    default_slot_colors = ["#FF8000", "#00AE42", "#0078D7", "#E53935", "#9C27B0", "#00BCD4", "#795548", "#607D8B"]
     filament_outs: list[Path] = []
     for idx, fpath in enumerate(base_filaments):
-        fpatch = overrides.filaments.get(idx, {})
+        fpatch = dict(overrides.filaments.get(idx, {}))
+        if len(base_filaments) > 1:
+            if "filament_colour" not in fpatch:
+                fpatch["filament_colour"] = [default_slot_colors[idx % len(default_slot_colors)]]
+            if "name" not in fpatch:
+                base_data = _load_flattened_profile(fpath)
+                fpatch["name"] = f"{base_data.get('name', 'Generic PLA')} [slot {idx + 1}]"
+            if "setting_id" not in fpatch:
+                fpatch["setting_id"] = f"BRIDGE_FIL_{idx + 1}"
         fout = _patch_json(fpath, out_dir / f"filament_{idx}_override.json", fpatch)
         filament_outs.append(fout)
 

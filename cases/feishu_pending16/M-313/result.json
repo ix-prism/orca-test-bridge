@@ -1,0 +1,31 @@
+{
+  "slice_result_valid": true,
+  "toolpath_outside": false,
+  "slice_warnings": [
+    {
+      "error_code": "1000C001",
+      "level": 1,
+      "msg": "bed_temperature_too_high_than_filament",
+      "params": [
+        "0"
+      ]
+    }
+  ],
+  "active_notifications": [
+    "",
+    "Slice ok.",
+    "Object name: box_454012915153aa2c.stl\nSize: 24 x 24 x 4 mm\nVolume: 2304 mm³\nTriangles: 12\n"
+  ],
+  "verdict": "PASS",
+  "case_id": "M-313",
+  "lane": "desktop-gui-bridge",
+  "ref": "Feishu M-313 (PR #13179)",
+  "wall_ms": 13385.7,
+  "inputs": [
+    "box_454012915153aa2c.stl"
+  ],
+  "outputs": [
+    "m313_custom_arc.gcode.3mf",
+    "m313_preview.png"
+  ]
+}

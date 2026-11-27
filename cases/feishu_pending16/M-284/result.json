@@ -1,0 +1,23 @@
+{
+  "control_1combo": {
+    "object_count": 1,
+    "slice_result_valid": true,
+    "moves_count": 1514
+  },
+  "experiment_12combos": {
+    "object_count": 12,
+    "slice_result_valid": true,
+    "moves_count": 17984
+  },
+  "gui_responsive_after_slice": true,
+  "verdict": "PASS",
+  "case_id": "M-284",
+  "lane": "desktop-gui-bridge",
+  "ref": "Feishu M-284 (PR #12406)",
+  "wall_ms": 30823.7,
+  "inputs": [],
+  "outputs": [
+    "m284_pa_12combos.gcode.3mf",
+    "m284_pa_12combos.png"
+  ]
+}

@@ -51,6 +51,10 @@ class ParsedGCode:
     layer_heights: list[float] = field(default_factory=list)
     toolchange_blocks: list[dict[str, Any]] = field(default_factory=list)
     fan_events: list[dict[str, Any]] = field(default_factory=list)
+    exhaust_fan_events: list[dict[str, Any]] = field(default_factory=list)
+    m73_events: list[dict[str, Any]] = field(default_factory=list)
+    g10_count: int = 0
+    g11_count: int = 0
     purifier_macros: list[str] = field(default_factory=list)
     custom_lines: list[tuple[int, int, float | None, str]] = field(default_factory=list)
     total_lines: int = 0
@@ -293,6 +297,207 @@ class ParsedGCode:
         blob = json.dumps(canonical, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(blob).hexdigest()[:16]
 
+    def check_wipe_tower_layer1_gap(self) -> dict[str, Any]:
+        """M-288 (PR #12491): Measure Layer-1 CP TOOLCHANGE WIPE scanline spacing and inter-segment gap."""
+        # Restrict strictly to positive extrusions inside CP TOOLCHANGE WIPE on Layer 1 (excludes brim/walls)
+        l1 = [
+            s for s in self.segments
+            if s.de > 1e-9
+            and s.layer_idx <= 1
+            and s.length >= 2.0
+            and s.in_toolchange
+        ]
+        if len(l1) < 2:
+            return {"triggered": False, "layer1_wipe_moves": len(l1), "max_gap_mm": 0.0}
+
+        # Determine dominant sweep direction (horizontal vs vertical long lines)
+        horiz = [s for s in l1 if abs(s.y1 - s.y0) < 0.05 and abs(s.x1 - s.x0) >= 4.0]
+        vert = [s for s in l1 if abs(s.x1 - s.x0) < 0.05 and abs(s.y1 - s.y0) >= 4.0]
+        lines = horiz if len(horiz) >= len(vert) else vert
+        axis = "Y" if len(horiz) >= len(vert) else "X"
+        if len(lines) < 2:
+            return {"triggered": False, "layer1_wipe_moves": len(l1), "long_lines": len(lines), "max_gap_mm": 0.0}
+
+        # Group by coordinate perpendicular to the sweep axis, keeping representative width
+        coords: list[tuple[float, float]] = []
+        for s in lines:
+            c = 0.5 * (s.y0 + s.y1) if axis == "Y" else 0.5 * (s.x0 + s.x1)
+            w = s.width if (s.width and s.width > 0.05) else 0.5
+            coords.append((c, w))
+        coords.sort(key=lambda t: t[0])
+
+        # Deduplicate overlapping segments on the exact same scanline (<0.05 mm apart)
+        dedup: list[tuple[float, float]] = []
+        for c, w in coords:
+            if not dedup or abs(c - dedup[-1][0]) > 0.05:
+                dedup.append((c, w))
+
+        spacings: list[float] = []
+        gaps: list[float] = []
+        for i in range(1, len(dedup)):
+            dist = dedup[i][0] - dedup[i - 1][0]
+            avg_w = 0.5 * (dedup[i][1] + dedup[i - 1][1])
+            if dist <= 5.0:  # ignore outer-box-to-inner-wipe jump if >5mm
+                spacings.append(round(dist, 4))
+                gaps.append(round(dist - avg_w, 4))
+
+        return {
+            "triggered": len(spacings) >= 2,
+            "axis": axis,
+            "layer1_wipe_moves": len(l1),
+            "scanlines": len(dedup),
+            "median_spacing_mm": round(sorted(spacings)[len(spacings) // 2], 4) if spacings else 0.0,
+            "max_spacing_mm": max(spacings) if spacings else 0.0,
+            "max_gap_mm": max(gaps) if gaps else 0.0,
+            "spacings_sample": spacings[:12],
+        }
+
+    def check_m73_firmware_retraction(self) -> dict[str, Any]:
+        """M-307 (PR #12888): Inspect G10/G11 firmware retraction + G2/G3 arcs + M73 progress drift."""
+        arc_moves = sum(1 for s in self.segments if s.is_arc and s.de > 1e-9)
+        m73_p99 = [e for e in self.m73_events if e.get("p") is not None and e["p"] >= 99]
+        first_99_line = m73_p99[0]["line_no"] if m73_p99 else None
+        exec_end = max((s.line_no for s in self.segments), default=self.total_lines or 1)
+        ratio = round(first_99_line / max(exec_end, 1), 4) if first_99_line is not None else None
+        pcts_below_100 = [e["p"] for e in self.m73_events if e.get("p") is not None and e["p"] < 100]
+        max_pct_before_100 = max(pcts_below_100) if pcts_below_100 else 0
+        pct_jump_to_100 = 100 - max_pct_before_100
+        last_m73 = self.m73_events[-1] if self.m73_events else None
+        return {
+            "g10_count": self.g10_count,
+            "g11_count": self.g11_count,
+            "arc_moves": arc_moves,
+            "m73_count": len(self.m73_events),
+            "max_pct_before_100": max_pct_before_100,
+            "pct_jump_to_100": pct_jump_to_100,
+            "first_m73_p99_line": first_99_line,
+            "last_extrusion_line": exec_end,
+            "first_p99_line_ratio": ratio,
+            "last_m73": last_m73,
+            "m73_sample_tail": self.m73_events[-5:],
+        }
+
+    def check_bridge_infill_anchoring(self) -> dict[str, Any]:
+        """V25-268 (PR #15206): Distance from Internal Bridge endpoints to underlying Sparse infill."""
+        bridges = self.extrusion_segments(role="Internal Bridge")
+        if not bridges:
+            bridges = self.extrusion_segments(role="Internal bridge")
+        if not bridges:
+            bridges = self.extrusion_segments(role="Bridge")
+        if not bridges:
+            return {"triggered": False, "bridge_moves": 0}
+
+        # Pick the first layer that has internal bridges and has sparse infill right below it
+        by_layer: dict[int, list[MoveSegment]] = {}
+        for s in bridges:
+            by_layer.setdefault(s.layer_idx, []).append(s)
+
+        infill_by_layer: dict[int, list[MoveSegment]] = {}
+        for s in self.extrusion_segments(role="Sparse infill"):
+            infill_by_layer.setdefault(s.layer_idx, []).append(s)
+
+        target_layer = None
+        for ly in sorted(by_layer):
+            if ly - 1 in infill_by_layer and len(by_layer[ly]) >= 4:
+                target_layer = ly
+                break
+        if target_layer is None:
+            return {"triggered": False, "bridge_moves": len(bridges), "reason": "no underlying sparse infill layer"}
+
+        b_segs = by_layer[target_layer]
+        inf_segs = infill_by_layer[target_layer - 1]
+
+        def _pt_seg_dist(px: float, py: float, seg: MoveSegment) -> float:
+            vx, vy = seg.x1 - seg.x0, seg.y1 - seg.y0
+            l2 = vx * vx + vy * vy
+            if l2 <= 1e-12:
+                return math.hypot(px - seg.x0, py - seg.y0)
+            t = max(0.0, min(1.0, ((px - seg.x0) * vx + (py - seg.y0) * vy) / l2))
+            return math.hypot(px - (seg.x0 + t * vx), py - (seg.y0 + t * vy))
+
+        dists: list[float] = []
+        # Check outer endpoints of bridge polylines (segments where start/end is >0.1mm from neighbor)
+        for i, bs in enumerate(b_segs):
+            for px, py in ((bs.x0, bs.y0), (bs.x1, bs.y1)):
+                d_min = min(_pt_seg_dist(px, py, inf) for inf in inf_segs)
+                dists.append(d_min)
+
+        dists.sort()
+        unanchored = sum(1 for d in dists if d > 0.6)
+        return {
+            "triggered": True,
+            "bridge_layer": target_layer,
+            "bridge_moves": len(b_segs),
+            "underlying_infill_moves": len(inf_segs),
+            "endpoints_checked": len(dists),
+            "median_dist_mm": round(dists[len(dists) // 2], 4),
+            "max_dist_mm": round(dists[-1], 4),
+            "unanchored_gt_0_6mm": unanchored,
+            "unanchored_ratio": round(unanchored / max(len(dists), 1), 4),
+        }
+
+    def check_tpms_clip_fragmentation(self) -> dict[str, Any]:
+        """V25-300 (PR #17334): Count TPMS sparse-infill travel breaks & near-coincident boundary splits."""
+        inf_by_layer: dict[int, list[MoveSegment]] = {}
+        for s in self.extrusion_segments(role="Sparse infill"):
+            inf_by_layer.setdefault(s.layer_idx, []).append(s)
+        if not inf_by_layer:
+            return {"triggered": False, "infill_layers": 0}
+
+        total_polylines = 0
+        total_breaks = 0
+        near_boundary_splits = 0
+        total_jump_mm = 0.0
+        for ly, segs in sorted(inf_by_layer.items()):
+            if len(segs) < 5:
+                continue
+            polylines: list[tuple[tuple[float, float], tuple[float, float]]] = []
+            cur_start = (segs[0].x0, segs[0].y0)
+            prev_end = (segs[0].x1, segs[0].y1)
+            for s in segs[1:]:
+                jump = math.hypot(s.x0 - prev_end[0], s.y0 - prev_end[1])
+                if jump > 0.15:
+                    polylines.append((cur_start, prev_end))
+                    total_breaks += 1
+                    total_jump_mm += jump
+                    cur_start = (s.x0, s.y0)
+                prev_end = (s.x1, s.y1)
+            polylines.append((cur_start, prev_end))
+            total_polylines += len(polylines)
+
+            # Count open endpoints belonging to DIFFERENT polylines that sit very close (< 1.5 mm)
+            # indicating a contour that crossed the clip boundary and failed to stitch back together.
+            eps = [(idx, p) for idx, pair in enumerate(polylines) for p in pair]
+            matched: set[int] = set()
+            for i in range(len(eps)):
+                if i in matched:
+                    continue
+                pi_id, (x1, y1) = eps[i]
+                for j in range(i + 1, len(eps)):
+                    if j in matched:
+                        continue
+                    pj_id, (x2, y2) = eps[j]
+                    if pi_id == pj_id:
+                        continue
+                    d = math.hypot(x1 - x2, y1 - y2)
+                    if 0.05 < d < 1.5:
+                        near_boundary_splits += 1
+                        matched.add(i)
+                        matched.add(j)
+                        break
+
+        layers_checked = sum(1 for v in inf_by_layer.values() if len(v) >= 5)
+        return {
+            "triggered": layers_checked > 0,
+            "infill_layers": layers_checked,
+            "total_polylines": total_polylines,
+            "avg_polylines_per_layer": round(total_polylines / max(layers_checked, 1), 2),
+            "total_travel_breaks": total_breaks,
+            "intra_infill_jump_mm": round(total_jump_mm, 2),
+            "near_boundary_splits": near_boundary_splits,
+            "avg_near_splits_per_layer": round(near_boundary_splits / max(layers_checked, 1), 2),
+        }
+
 
 def parse_gcode(gcode_text: str, *, track_comment_prefixes: tuple[str, ...] = ("; DIAG_", "; TOTAL_TOOLCHANGES=")) -> ParsedGCode:
     parsed = ParsedGCode()
@@ -397,12 +602,35 @@ def parse_gcode(gcode_text: str, *, track_comment_prefixes: tuple[str, ...] = ("
             if active_tc is not None:
                 active_tc["to_extruder"] = extruder
             continue
+        if head == "G10":
+            parsed.g10_count += 1
+            continue
+        if head == "G11":
+            parsed.g11_count += 1
+            continue
+        if head == "M73":
+            tokens = {k.upper(): float(v) for k, v in _TOKEN_RE.findall(code_part[3:])}
+            parsed.m73_events.append({
+                "line_no": idx,
+                "layer_idx": layer_idx,
+                "p": int(round(tokens["P"])) if "P" in tokens else None,
+                "r": int(round(tokens["R"])) if "R" in tokens else None,
+                "raw": code_part,
+            })
+            continue
         if head == "M106":
             tokens = {k.upper(): float(v) for k, v in _TOKEN_RE.findall(code_part[4:])}
-            # Only track part-cooling fan (P0 or unspecified P)
-            if int(tokens.get("P", 0)) == 0 and "S" in tokens:
+            p_idx = int(tokens.get("P", 0))
+            if p_idx == 0 and "S" in tokens:
                 fan_pwm = int(round(tokens["S"]))
                 parsed.fan_events.append({"line_no": idx, "layer_idx": layer_idx, "role": role, "pwm": fan_pwm})
+            elif p_idx == 3:
+                parsed.exhaust_fan_events.append({
+                    "line_no": idx,
+                    "layer_idx": layer_idx,
+                    "pwm": int(round(tokens.get("S", 0.0))),
+                    "raw": code_part,
+                })
             continue
         if head == "M107":
             tokens = {k.upper(): float(v) for k, v in _TOKEN_RE.findall(code_part[4:])}
