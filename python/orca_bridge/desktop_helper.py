@@ -37,6 +37,10 @@ except Exception:
         pass
 
 
+class POINT(ctypes.Structure):
+    _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
+
+
 class RECT(ctypes.Structure):
     _fields_ = [("left", wintypes.LONG), ("top", wintypes.LONG), ("right", wintypes.LONG), ("bottom", wintypes.LONG)]
 
@@ -78,6 +82,26 @@ MOUSEEVENTF_RIGHTDOWN = 0x0008
 MOUSEEVENTF_RIGHTUP = 0x0010
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
+
+# Win32 message-level constants (WebView2-proof & remote-control-proof input + graceful WM_CLOSE)
+WM_CLOSE = 0x0010
+WM_LBUTTONDOWN = 0x0201
+WM_LBUTTONUP = 0x0202
+WM_RBUTTONDOWN = 0x0204
+WM_RBUTTONUP = 0x0205
+MK_LBUTTON = 0x0001
+MK_RBUTTON = 0x0002
+SMTO_NORMAL = 0x0000
+SMTO_ABORTIFHUNG = 0x0002
+CWP_SKIPINVISIBLE = 0x0001
+CWP_SKIPDISABLED = 0x0002
+CWP_SKIPTRANSPARENT = 0x0004
+GWL_EXSTYLE = -20
+WS_EX_NOACTIVATE = 0x08000000
+HWND_BOTTOM = 1
+SWP_NOMOVE = 0x0002
+SWP_NOSIZE = 0x0001
+SWP_NOACTIVATE = 0x0010
 
 VK_MAP = {
     "enter": 0x0D,
@@ -199,6 +223,136 @@ def click(x: int, y: int, button: str = "left", double: bool = False) -> dict:
         ])
         time.sleep(0.06)
     return {"ok": True, "x": x, "y": y, "button": button, "double": double}
+
+
+def _send_msg_timeout(hwnd: int, msg: int, wparam: int, lparam: int, timeout_ms: int = 3000) -> bool:
+    result = ctypes.c_ulong()
+    ok = user32.SendMessageTimeoutW(
+        wintypes.HWND(hwnd),
+        wintypes.UINT(msg),
+        wintypes.WPARAM(wparam),
+        wintypes.LPARAM(lparam),
+        SMTO_NORMAL | SMTO_ABORTIFHUNG,
+        timeout_ms,
+        ctypes.byref(result),
+    )
+    return bool(ok)
+
+
+def deepest_child_at(root_hwnd: int, screen_x: int, screen_y: int) -> int:
+    """
+    Recursively resolves the deepest non-transparent, enabled descendant HWND inside `root_hwnd`
+    at screen point `(screen_x, screen_y)`.
+
+    Prevents fullscreen transparent WebView2 overlay windows (`Chrome_RenderWidgetHostHWND`)
+    from swallowing hit-tests and clicks (WebView2 lives outside the wx child tree).
+    """
+    hwnd = int(root_hwnd)
+    for _ in range(32):
+        origin = POINT(0, 0)
+        if not user32.ClientToScreen(wintypes.HWND(hwnd), ctypes.byref(origin)):
+            return hwnd
+        pt = POINT(int(screen_x) - origin.x, int(screen_y) - origin.y)
+        child = user32.ChildWindowFromPointEx(
+            wintypes.HWND(hwnd),
+            pt,
+            CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT,
+        )
+        if not child or int(child) == hwnd:
+            return hwnd
+        hwnd = int(child)
+    return hwnd
+
+
+def msg_click(
+    x: int,
+    y: int,
+    *,
+    root_hwnd: int | None = None,
+    button: str = "left",
+    double: bool = False,
+    timeout_ms: int = 3000,
+) -> dict:
+    """
+    WebView2-proof and remote-control-proof message-level click via `SendMessageTimeoutW`.
+    Requires no foreground window or focus stealing when `root_hwnd` is provided.
+    """
+    if root_hwnd:
+        hwnd = deepest_child_at(root_hwnd, x, y)
+    else:
+        hwnd = int(user32.WindowFromPoint(POINT(int(x), int(y))))
+    if not hwnd:
+        return {"ok": False, "reason": "no_hwnd_at_point", "x": x, "y": y}
+
+    origin = POINT(0, 0)
+    user32.ClientToScreen(wintypes.HWND(hwnd), ctypes.byref(origin))
+    cx = int(x) - origin.x
+    cy = int(y) - origin.y
+    lparam = ((cy & 0xFFFF) << 16) | (cx & 0xFFFF)
+
+    down_msg = WM_RBUTTONDOWN if button == "right" else WM_LBUTTONDOWN
+    up_msg = WM_RBUTTONUP if button == "right" else WM_LBUTTONUP
+    mk = MK_RBUTTON if button == "right" else MK_LBUTTON
+
+    count = 2 if double else 1
+    sent_ok = True
+    for _ in range(count):
+        ok1 = _send_msg_timeout(hwnd, down_msg, mk, lparam, timeout_ms=timeout_ms)
+        ok2 = _send_msg_timeout(hwnd, up_msg, 0, lparam, timeout_ms=timeout_ms)
+        sent_ok = sent_ok and ok1 and ok2
+        time.sleep(0.05)
+
+    cls_buf = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(wintypes.HWND(hwnd), cls_buf, 256)
+    return {
+        "ok": sent_ok,
+        "mode": "win32_msg_child_direct",
+        "hwnd": hwnd,
+        "hwnd_class": cls_buf.value,
+        "x": x,
+        "y": y,
+        "client_xy": [cx, cy],
+        "button": button,
+        "double": double,
+    }
+
+
+def close_windows_for_pid(pid: int, timeout_ms: int = 3000) -> list[int]:
+    """
+    Posts async graceful `WM_CLOSE` via `PostMessageW` to visible top-level windows
+    belonging to `pid` (prioritizing main `wxWindowNR` frame). Prevents hard-kill
+    corruption of shared Sentry crashpad databases.
+    """
+    del timeout_ms  # async PostMessageW never blocks on window teardown
+    wins = [w for w in list_windows() if int(w.get("pid", -1)) == int(pid)]
+    # Prefer closing the main wx frame first
+    wins.sort(key=lambda w: (0 if "wxWindow" in str(w.get("class", "")) else 1, -int(w["rect"][2]) * int(w["rect"][3])))
+    closed: list[int] = []
+    for w in wins:
+        hwnd = int(w["hwnd"])
+        user32.PostMessageW(wintypes.HWND(hwnd), wintypes.UINT(WM_CLOSE), 0, 0)
+        closed.append(hwnd)
+    return closed
+
+
+def demote_window(hwnd: int) -> bool:
+    """Moves a test window to z-order bottom with WS_EX_NOACTIVATE so it does not steal desktop focus."""
+    try:
+        ex_style = user32.GetWindowLongW(wintypes.HWND(hwnd), GWL_EXSTYLE)
+        user32.SetWindowLongW(wintypes.HWND(hwnd), GWL_EXSTYLE, ex_style | WS_EX_NOACTIVATE)
+        return bool(
+            user32.SetWindowPos(
+                wintypes.HWND(hwnd),
+                wintypes.HWND(HWND_BOTTOM),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+        )
+    except Exception:
+        return False
 
 
 def press_key(combo: str) -> dict:

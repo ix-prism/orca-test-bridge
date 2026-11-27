@@ -184,18 +184,36 @@ class UserModeUIDriver:
                 matches.append(item)
         return matches
 
+    def _find_main_hwnd(self) -> int | None:
+        needle = self.window_title.lower()
+        for w in desktop_helper.list_windows():
+            if needle in w["title"].lower():
+                return int(w["hwnd"])
+        return None
+
+    def demote_window(self) -> bool:
+        """Moves the Orca window to z-order bottom with WS_EX_NOACTIVATE (non-intrusive desktop run)."""
+        hwnd = self._find_main_hwnd()
+        return desktop_helper.demote_window(hwnd) if hwnd else False
+
     def user_click_control(
         self,
         *,
         label_contains: str = "",
         name: str = "",
         widget_class: str = "",
+        mode: str = "os_sendinput",
+        button: str = "left",
         fallback_inprocess: bool = False,
         settle_sec: float = 0.4,
     ) -> dict[str, Any]:
         """
-        Locates a visible control via Bridge `/ui/tree`, activates the Orca window,
-        and performs a REAL OS user-mode mouse click (`SendInput`) at its screen center.
+        Locates a visible control via Bridge `/ui/tree` and clicks its screen center:
+          - `mode="os_sendinput"`: Brings window to front and sends real OS-level `SendInput`.
+          - `mode="msg_webview_safe"`: Resolves deepest child HWND inside the app's own window
+            tree (`ChildWindowFromPointEx`, bypassing fullscreen transparent WebView2 overlays)
+            and sends `SendMessageTimeoutW` directly (immune to remote-control hooks, no focus steal).
+          - `mode="auto"`: Uses `msg_webview_safe` when `root_hwnd` is found, else `os_sendinput`.
         """
         matches = self.find_wx_controls(
             label_contains=label_contains,
@@ -210,20 +228,26 @@ class UserModeUIDriver:
         if not target.get("enabled", True):
             raise RuntimeError(f"Control is disabled: {target}")
 
-        # Bring Snapmaker Orca window to foreground before OS-level SendInput
-        for w in desktop_helper.list_windows():
-            if self.window_title.lower() in w["title"].lower():
-                bring_window_to_front(w["hwnd"])
-                time.sleep(0.15)
-                break
-
+        root_hwnd = self._find_main_hwnd()
         cx, cy = int(target["center"][0]), int(target["center"][1])
-        click_res = desktop_helper.click(cx, cy, button="left")
+
+        chosen_mode = mode
+        if mode == "auto":
+            chosen_mode = "msg_webview_safe" if root_hwnd else "os_sendinput"
+
+        if chosen_mode == "msg_webview_safe":
+            click_res = desktop_helper.msg_click(cx, cy, root_hwnd=root_hwnd, button=button)
+        else:
+            if root_hwnd:
+                bring_window_to_front(root_hwnd)
+                time.sleep(0.15)
+            click_res = desktop_helper.click(cx, cy, button=button)
         time.sleep(settle_sec)
 
         out: dict[str, Any] = {
-            "ok": True,
-            "mode": "os_sendinput",
+            "ok": bool(click_res.get("ok")),
+            "mode": chosen_mode,
+            "root_hwnd": root_hwnd,
             "target": target,
             "click": click_res,
         }

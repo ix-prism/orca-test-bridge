@@ -7,11 +7,14 @@ from .patcher import (
     read_gcode_3mf_settings,
     verify_effective_config,
 )
+from .preflight import PreflightIssue, preflight_check_overrides
 
 __all__ = [
     "CaseOverrides",
+    "PreflightIssue",
     "apply_overrides_via_bridge",
     "materialize_cli_profiles",
+    "preflight_check_overrides",
     "read_gcode_3mf_settings",
     "verify_effective_config",
 ]

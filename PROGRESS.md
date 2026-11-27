@@ -63,7 +63,10 @@ flowchart TD
   - 打印板/自定义 G-code/切片/校准/视角：`/plates`、`/plate/add`、`/plate/delete`、`/plate/select`、`/plate/arrange`、`/plate/set_config`、`/plate/custom_gcode`、`/slice/start`、`/slice/wait`、`/plate/state`、`/calib/pa`、`/calib/run`、`/camera`、`/camera/set`、`/view/select`
   - 通用 wx 控件与弹窗守护：`/ui/tree`、`/ui/click`、`/ui/set_value`、`/ui/modals`、`/ui/dismiss_modal`、`/ui/auto_modal`（自动处理螺旋模式确认、参数迁移 `Transfer or discard changes` / `Unsaved Changes` 等弹窗）
 - **11 类参数化模型工厂（`python/model_factory/`）**：`build_box`、`build_multi_cube_grid`、`build_overhang_cantilever`、`build_bridge_span`、`build_stepped_thin_wall`、`build_cylinder_arc`、`build_dirty_mesh`、`build_sub_layer_sheet`、`build_counterbore_block`、`build_stepped_overhang_pedestal`、`build_colored_obj_cube` + 原生 `.3mf` 装配器 `assembly_3mf.py`（带 SHA-256 缓存及水密/贴底预检）。
-- **4 层配置工厂（`python/config_factory/`）**：统一 `CaseOverrides`（机器 / 工艺 / 多槽位耗材 / 单物体），支持 UTF-8 BOM 与递归 `inherits` 展开，以及 `.gcode.3mf` 生效配置回读。
+- **4 层配置工厂（`python/config_factory/`）**：统一 `CaseOverrides`（机器 / 工艺 / 多槽位耗材 / 单物体），支持 UTF-8 BOM 与递归 `inherits` 展开、`.gcode.3mf` 生效配置回读，以及**源码确认的参数依赖预检器**（`preflight_check_overrides`，提前拦截 `layer_height > nozzle_diameter`、固件回抽与 `wipe` 冲突、单喷头擦料塔与 `ooze_prevention` 冲突、枚举拼写错误等 11 类非法组合）。
+- **GUI 会话与用户态 UI 加固（`launcher.py` / `desktop_helper.py` / `uia_driver.py`）**：
+  - `OrcaSession` 支持**`PostMessageW(WM_CLOSE)` 优雅退出优先**（先静默清空未保存状态再关窗），彻底规避强杀损坏共享 Sentry Crashpad DB 导致的 `0xE06D7363` 连锁崩溃；
+  - `UserModeUIDriver` 支持 **`msg_webview_safe` 模式**（`ChildWindowFromPointEx` 穿透 WebView2 全屏透明层 + `SendMessageTimeoutW` 远控免疫无焦点点击）与 `demote_window` 后台防抢焦点。
 - **G-code 语义分析器（`python/gcode_analyzer/`）**：支持 `G0/G1/G2/G3`、相对/绝对坐标与挤出、角色统计、裙边层高、支撑 Z 一致性、熨烫风扇、螺旋花瓶连续性、围巾接缝流量调制、擦料塔越界、诊断宏提取与无时间戳确定性指纹。
 - **Agent 规范与双语文档**：`AGENTS.md`、`README.md`、`README.zh-CN.md`、`.agents/skills/orca-bug-testing/`（可通过目录联接共享至 `~/.agents/skills/orca-bug-testing`）。
 

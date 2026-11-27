@@ -126,10 +126,40 @@ def test_config_factory_patch_and_verify(tmp_path: pathlib.Path) -> None:
     assert len(verify_effective_config(actual, {"enable_prime_tower": 0})) == 1
 
 
+def test_config_preflight_rules() -> None:
+    from config_factory import preflight_check_overrides
+
+    # Clean valid override produces zero issues
+    clean = CaseOverrides(
+        printer={"use_firmware_retraction": 1, "wipe": ["0", "0", "0", "0"]},
+        print={"layer_height": 0.2, "skirt_type": "perobject", "counterbore_hole_bridging": "partiallybridge"},
+    )
+    assert preflight_check_overrides(clean) == []
+
+    # Negative controls: each illegal combination MUST be caught
+    bad_fw = CaseOverrides(printer={"use_firmware_retraction": 1})
+    assert any(i.rule_id == "validate-fw-retraction-wipe" and i.severity == "error" for i in preflight_check_overrides(bad_fw))
+
+    bad_ooze = CaseOverrides(printer={"single_extruder_multi_material": 1}, print={"enable_prime_tower": 1})
+    assert any(i.rule_id == "validate-single-nozzle-ooze-prevention" for i in preflight_check_overrides(bad_ooze))
+
+    bad_enums = CaseOverrides(print={"skirt_type": "per_object", "counterbore_hole_bridging": "bridges", "sparse_infill_pattern": "tpms_d"})
+    ids = {i.rule_id for i in preflight_check_overrides(bad_enums)}
+    assert {"enum-skirt-type", "enum-counterbore-bridging", "enum-infill-pattern-typo"}.issubset(ids)
+
+    bad_lh = CaseOverrides(printer={"nozzle_diameter": [0.4, 0.4]}, print={"layer_height": 0.6})
+    assert any(i.rule_id == "validate-layer-nozzle" for i in preflight_check_overrides(bad_lh))
+
+    bad_spiral = CaseOverrides(print={"spiral_mode": 1, "enable_support": 1, "wall_loops": 3})
+    sp_ids = {i.rule_id for i in preflight_check_overrides(bad_spiral)}
+    assert {"validate-spiral-support", "warn-spiral-auto-change-modal"}.issubset(sp_ids)
+
+
 if __name__ == "__main__":
     import tempfile
 
     test_gcode_analyzer_semantics()
     with tempfile.TemporaryDirectory() as td:
         test_config_factory_patch_and_verify(pathlib.Path(td))
+    test_config_preflight_rules()
     print("[PASS] All offline core unit tests passed.")

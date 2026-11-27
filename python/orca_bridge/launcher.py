@@ -107,6 +107,7 @@ class OrcaSession:
         self._stdout_fp = None
         self._stderr_fp = None
         self.client: OrcaBridgeClient | None = None
+        self.shutdown_mode: str = "not_started"
 
     def __enter__(self) -> OrcaBridgeClient:
         if not self.exe_path.is_file():
@@ -170,12 +171,46 @@ class OrcaSession:
 
     def __exit__(self, exc_type, exc, tb) -> None:
         if self.proc is not None and self.proc.poll() is None:
-            self.proc.terminate()
+            # Step 1: Attempt graceful WM_CLOSE shutdown FIRST to avoid corrupting shared
+            # Sentry crashpad DB (`%LOCALAPPDATA%\Snapmaker_Orca`), which can break later launches.
+            graceful_ok = False
             try:
-                self.proc.wait(timeout=10.0)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
-                self.proc.wait(timeout=5.0)
+                if self.client is not None:
+                    try:
+                        # Clear dirty project & preset state so WM_CLOSE exits cleanly without
+                        # raising an interactive "Save changes before closing?" modal dialog.
+                        self.client.set_auto_modal(policy="discard")
+                        self.client.reset_dirty_presets()
+                        self.client.new_project()
+                    except Exception:
+                        pass
+                if os.name == "nt":
+                    from . import desktop_helper
+
+                    closed = desktop_helper.close_windows_for_pid(self.proc.pid, timeout_ms=2500)
+                    if closed:
+                        try:
+                            self.proc.wait(timeout=12.0)
+                            graceful_ok = True
+                            self.shutdown_mode = "graceful_wm_close"
+                        except subprocess.TimeoutExpired:
+                            graceful_ok = False
+            except Exception:
+                graceful_ok = False
+
+            # Step 2: Escalate to terminate -> kill only if graceful shutdown did not complete
+            if not graceful_ok and self.proc.poll() is None:
+                self.proc.terminate()
+                try:
+                    self.proc.wait(timeout=8.0)
+                    self.shutdown_mode = "terminate"
+                except subprocess.TimeoutExpired:
+                    self.proc.kill()
+                    self.proc.wait(timeout=5.0)
+                    self.shutdown_mode = "kill"
+        elif self.proc is not None:
+            self.shutdown_mode = "already_exited"
+
         for fp in (self._stdout_fp, self._stderr_fp):
             if fp is not None:
                 try:
