@@ -91,6 +91,28 @@ python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<
 | **校准模型与视角** | `POST /calib/pa`、`POST /calib/run`（`flowrate`/`temp`/`retraction`/`max_vol_speed`/`vfa`）、`GET /camera`、`POST /camera/set`、`POST /view/select` |
 | **通用 wx 控件与弹窗守护** | `GET /ui/tree`、`POST /ui/click`、`POST /ui/set_value`、`GET /ui/modals`、`POST /ui/dismiss_modal`、`POST /ui/auto_modal` |
 
+## 项目进度与后续规划
+
+> 建议驱动模型：Claude Opus 5.5、Gemini Neon、GPT Astra 等 SOTA 模型。完整阶段追踪见 [PROGRESS.md](PROGRESS.md)。
+
+### 环境适配矩阵
+
+| 目标环境 | 状态 | 说明 |
+|---|---|---|
+| **Windows 11** | ✅ **已完成** | 隔离 worktree 注入编译（`-FastDllOnly` ~45s）、SSH→Session 1 执行器、WebView2 穿透点击与 `WM_CLOSE` 优雅退出，已完成 40+ 项实机验证 |
+| **macOS 26 / 27** | ⬜ **待适配** | C++ RPC 主体为跨平台 wxWidgets；待补 `.sh` 构建脚本与原生 Vision OCR / AXUIElement 驱动 |
+| **Ubuntu 26.04 LTS** | ⬜ **待适配** | C++ RPC 主体跨平台；待补 `.sh` 构建脚本与 Xvfb/Wayland + AT-SPI 驱动 |
+
+### 分期里程碑
+
+| 阶段 | 目标项 | 状态 | 已实现内容 / 后续计划 |
+|---|---|---|---|
+| **第一期 · 1** | **切片算法复现**<br>（中间件 UI 转 CLI/RPC、零 UIA、自动生成测试模型） | ✅ **已完成** | 已交付 29 个零 UIA RPC + 弹窗守护 + 无头 CLI + 13 类参数化模型工厂 + 4 层配置与参数预检 + G-code 语义分析器 + CLI 未复现自动升维 GUI 规则；已跑通 24 项综合用例及**全部 16 条飞书待核实算法 Bug 100% 清零**（累计实锤复现 14 个真实缺陷，每条配独立案例目录 [cases/feishu_pending16/](cases/feishu_pending16/SUMMARY.md)）。 |
+| **第一期 · 2** | **切片算法自动修复**<br>（结合 G-code/3MF 与源码定位根因 → 修复 → 重编 → A/B 回归） | 🟡 **底座就绪** | 已具备隔离 worktree、增量重编与 A/B 语义门禁；后续串联“证据→源码定位→补丁→重编→原用例转 PASS + 全量 0 回退”自动修复闭环。 |
+| **第一期 · 3** | **平台 / UI Bug 复现**<br>（UIA / Computer Use + 截图二次确认） | 🟡 **框架已通** | 已落地 `UserModeUIDriver`（`os_sendinput` 与 WebView2 穿透 `msg_webview_safe`）、`PrintWindow` + `Pillow` 视觉健康校验及弹窗守护；后续扩充真实平台/UI 已知缺陷库并接入 VLM 视觉语义二次确认。 |
+| **第一期 · 4** | **UI Bug 自动化修复**<br>（源码定位修复 → 重编 → 回归） | ⬜ **待启动** | 在第一期·2（自动修复闭环）与第一期·3（VLM 视觉断言）收口后叠加实现。 |
+| **第二期** | **端到端测试用例自动化**<br>（基于现有用例自动生成模型，综合中间件 + UIA + Computer Use 执行） | 🟡 **执行层就绪** | 下层三层执行引擎与模型/配置工厂已完备；后续补齐“用例文档自动解析 → 模型与三层脚本自动生成 → 批量调度与报告回写”。 |
+
 ## Agent 规范与 Skill
 
 - 项目强约束（始终生效）：[AGENTS.md](AGENTS.md)

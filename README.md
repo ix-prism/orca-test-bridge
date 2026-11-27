@@ -89,6 +89,28 @@ python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<
 | **Calibration & Viewport** | `POST /calib/pa`, `POST /calib/run` (`flowrate`/`temp`/`retraction`/`max_vol_speed`/`vfa`), `GET /camera`, `POST /camera/set`, `POST /view/select` |
 | **Universal wx UI & Modal Guard** | `GET /ui/tree`, `POST /ui/click`, `POST /ui/set_value`, `GET /ui/modals`, `POST /ui/dismiss_modal`, `POST /ui/auto_modal` |
 
+## Roadmap & Current Progress
+
+> Recommended driver models: SOTA coding/reasoning models (e.g., Claude Opus 5.5, Gemini Neon, GPT Astra). Full detailed tracker: [PROGRESS.md](PROGRESS.md).
+
+### Platform Support
+
+| Platform | Status | Notes |
+|---|---|---|
+| **Windows 11** | ✅ Completed | Isolated worktree build (`-FastDllOnly` ~45s), SSH → Session 1 runner, WebView2-safe click & graceful `WM_CLOSE`, 40+ verified live runs |
+| **macOS 26 / 27** | ⬜ Planned | Core C++ RPC is cross-platform wxWidgets; pending `.sh` build script + native Vision OCR / AXUIElement layer |
+| **Ubuntu 26.04 LTS** | ⬜ Planned | Core C++ RPC is cross-platform; pending `.sh` build script + Xvfb/Wayland & AT-SPI driver |
+
+### Milestone Status
+
+| Phase | Milestone | Status | Delivered / Next Steps |
+|---|---|---|---|
+| **Phase 1.1** | **Slicing Algorithm Bug Reproduction** (GUI-to-CLI/RPC middleware, zero-UIA, auto model generation) | ✅ **Completed** | 29 zero-UIA RPCs + modal guard + headless CLI runner + 13 parametric model recipes + 4-layer config factory + preflight validator + G-code analyzer. Verified 24 core regression cases & **100% of all 16 Feishu pending algorithm bugs** (14 distinct bugs reproduced, CLI/GUI cross-checked, self-contained folders in [cases/feishu_pending16/](cases/feishu_pending16/SUMMARY.md)). |
+| **Phase 1.2** | **Automated Slicing Bug Fixing** (G-code/3MF + source root-cause → patch → rebuild → A/B regression) | 🟡 **Foundation Ready** | Isolated worktree, `-FastDllOnly` rebuild, and A/B semantic assertions ready; next: wire end-to-end auto-fix loop & `orca-bug-fixing` skill. |
+| **Phase 1.3** | **Platform / UI Bug Reproduction** (UIA / Computer Use + visual double-check) | 🟡 **Framework Ready** | `UserModeUIDriver` (`os_sendinput` & WebView2-safe `msg_webview_safe`), `PrintWindow` + `Pillow` visual health & modal guard verified; next: expand real UI bug catalog + add VLM semantic screenshot verification. |
+| **Phase 1.4** | **Automated UI Bug Fixing** (source fix → rebuild → visual/UI regression) | ⬜ **Planned** | Scheduled after Phase 1.2 (auto-fix loop) and Phase 1.3 (VLM UI assertions). |
+| **Phase 2** | **End-to-End Test Case Automation** (auto-generate models & scripts from existing test cases across middleware + UIA + Computer Use) | 🟡 **Execution Layer Ready** | 3-layer execution engine & model/config factories complete; next: build test-case parser → automatic model/script compiler → batch scheduler & report writer. |
+
 ## Agent Guidelines & Skill
 
 - Project rules (always-on): [AGENTS.md](AGENTS.md)
