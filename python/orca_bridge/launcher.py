@@ -91,6 +91,7 @@ class OrcaSession:
         settle_seconds: float = 8.0,
         auto_seed_u1: bool = True,
         keep_datadir: bool = False,
+        conf_overrides: dict | None = None,
     ) -> None:
         self.exe_path = pathlib.Path(exe_path)
         self.seed_datadir = pathlib.Path(seed_datadir) if seed_datadir else None
@@ -99,6 +100,7 @@ class OrcaSession:
         self.settle_seconds = settle_seconds
         self.auto_seed_u1 = auto_seed_u1
         self.keep_datadir = keep_datadir
+        self.conf_overrides = conf_overrides
 
         self.port: int = 0
         self.token: str = ""
@@ -108,6 +110,16 @@ class OrcaSession:
         self._stderr_fp = None
         self.client: OrcaBridgeClient | None = None
         self.shutdown_mode: str = "not_started"
+
+    @staticmethod
+    def _deep_merge(base: dict, patch: dict) -> dict:
+        out = json.loads(json.dumps(base))
+        for k, v in patch.items():
+            if isinstance(v, dict) and isinstance(out.get(k), dict):
+                out[k] = OrcaSession._deep_merge(out[k], v)
+            else:
+                out[k] = v
+        return out
 
     def __enter__(self) -> OrcaBridgeClient:
         if not self.exe_path.is_file():
@@ -121,7 +133,8 @@ class OrcaSession:
             shutil.copytree(self.seed_datadir, self.datadir, dirs_exist_ok=True)
         elif self.auto_seed_u1:
             conf_path = self.datadir / "Snapmaker_Orca.conf"
-            body = json.dumps(DEFAULT_U1_CONF, indent=4)
+            conf_data = self._deep_merge(DEFAULT_U1_CONF, self.conf_overrides) if self.conf_overrides else DEFAULT_U1_CONF
+            body = json.dumps(conf_data, indent=4)
             # AppConfig::load() slices substr(last_pos + 2) expecting a newline + MD5 footer after '}'
             md5_hex = hashlib.md5(body.encode("utf-8")).hexdigest().upper()
             conf_path.write_text(f"{body}\n# MD5 checksum {md5_hex}\n", encoding="utf-8")

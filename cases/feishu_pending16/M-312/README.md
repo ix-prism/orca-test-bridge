@@ -4,7 +4,7 @@
 - **上游 PR**：`PR #13327, #13460`
 - **执行通道**：`desktop-cli`
 - **源码定位**：`src/libslic3r/GCode.cpp:7930, :8864 & GCodeWriter.cpp:606`
-- **实测结论**：**`PASS`**（耗时 `2567.4 ms`）
+- **实测结论**：**`PASS`**（耗时 `7048.5 ms`）
 
 ---
 
@@ -20,6 +20,8 @@
 ### 产物与证据（`outputs/` 与 `result.json`）
 - `result.json`（完整结构化实测指标、配置回读与触发证明）
 - `outputs/m312_support_z.gcode.3mf`
+- `outputs/m312_gui_support.gcode.3mf`
+- `outputs/m312_gui_preview.png`
 
 ## 三、手动复现步骤
 
@@ -43,6 +45,18 @@ python python/tests/test_feishu_pending16.py --exe <pack>/snapmaker-orca.exe --o
     "mismatches": []
   },
   "same_xy_layer_transitions": 0,
-  "note": "Normal paths pass Z consistency; same_xy_layer_transitions==0 indicates exact-XY boundary requires Catch2 unit geometry if testing pre-fix regression."
+  "note": "Normal paths pass Z consistency; same_xy_layer_transitions==0 indicates exact-XY boundary requires Catch2 unit geometry if testing pre-fix regression.",
+  "gui_crosscheck": {
+    "lane": "desktop-gui-bridge",
+    "slice_result_valid": true,
+    "support_z_check": {
+      "checked": 1234,
+      "mismatch_count": 0,
+      "mismatches": []
+    },
+    "same_xy_layer_transitions": 0,
+    "verdict": "PASS"
+  },
+  "cli_verdict": "PASS"
 }
 ```

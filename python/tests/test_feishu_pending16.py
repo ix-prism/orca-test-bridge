@@ -42,10 +42,12 @@ from model_factory import (
     build_cylinder_arc,
     build_island_and_narrow_wall,
     build_multi_cube_grid,
+    build_narrow_tube_with_step,
     build_orca_3mf,
     build_overhang_cantilever,
     build_slotted_counterbore_block,
     build_stepped_overhang_pedestal,
+    build_thin_counterbore_boss,
 )
 from orca_bridge import OrcaBridgeClient, OrcaCliRunner, OrcaSession
 
@@ -133,39 +135,39 @@ BUG_SPECS: dict[str, dict[str, Any]] = {
         ],
     },
     "M-313": {
-        "title": "矩形床大圆弧/自定义 G-code 路径越界误报校验",
+        "title": "矩形床旧 CPU 预览路径对 erCustom 自定义圆弧越界误报",
         "pr": "PR #13179",
         "lane": "desktop-gui-bridge",
-        "source_anchor": "src/libslic3r/BuildVolume.cpp:335 & src/slic3r/GUI/GCodeViewer.cpp:2729, :1297",
-        "bug_desc": "矩形打印床使用轨迹包围盒判越界，旧 CPU 预览路径可能把 `erCustom` 自定义 G-code 圆弧插值点纳入包围盒导致越界误报。",
+        "source_anchor": "src/libslic3r/BuildVolume.cpp:335 & src/slic3r/GUI/GCodeViewer.cpp:2740 (CPU 缺 erCustom 过滤) vs :1300 (GPU 已过滤)",
+        "bug_desc": "矩形床使用路径包围盒判越界；GPU 预览（`gcode_preview_gpu_accel=true`）在合并圆弧插值点前过滤 `erCustom`，而旧 CPU 预览路径（`gcode_preview_gpu_accel=false`）在 `GCodeViewer.cpp:2740` 漏判 `move.extrusion_role != erCustom`，会把自定义 G-code 里的 `G2/G3` 圆弧挤出插值点纳入包围盒触发越界误报。",
         "repro_steps": [
-            "在 Snapmaker Orca 中载入 `inputs/` 中的边缘方块并靠近打印床边界放置。",
-            "在换层自定义 G-code 中注入合法床内 `G2/G3` 圆弧测试指令（归属 `erCustom`）。",
-            "切片并进入预览，检查 `plate_state.toolpath_outside`、切片警告和通知栏是否出现误报。",
+            "在 Snapmaker Orca 中载入 `inputs/` 中的测试方块并置于床中央 `(135, 135)`。",
+            "在 `layer_change_gcode` 中注入归属 `erCustom` 的 `G2` 圆弧挤出测试指令（其圆弧超出床边）以及对照用的 `G1` 直线自定义挤出。",
+            "分别在关闭 GPU 预览加速（`gcode_preview_gpu_accel=false`，走 CPU loader）和开启 GPU 加速（`true`）下切片预览，对比 `plate_state.toolpath_outside` 与越界警告。",
         ],
     },
     "M-322": {
-        "title": "沉孔部分牺牲桥（partiallybridge）锚点伸入支撑区长度归一化",
+        "title": "沉孔部分牺牲桥（partiallybridge）锚点未限深导致薄壁沉孔外墙被啃食及浮空端点",
         "pr": "PR #13052",
         "lane": "desktop-cli",
-        "source_anchor": "src/libslic3r/PerimeterGenerator.cpp:1869",
-        "bug_desc": "沉孔部分桥接裁剪时仅按参考区截取，缺少“桥核心 + 固定深度伸入支撑区”的归一化，导致长孔/窄孔的桥接锚点伸入长度不一致或偏长。",
+        "source_anchor": "src/libslic3r/PerimeterGenerator.cpp:1855-1869",
+        "bug_desc": "沉孔部分桥接（`partiallybridge`）直接按 `BRIDGE_INFILL_MARGIN`（1.0 mm）向外膨胀并与 `reference` 求交，缺少锚点限深归一化，导致 2 圈墙薄壁沉孔柱在牺牲层外墙被啃断、内墙清零，且圆形沉孔出现指向通孔边缘的浮空桥接端点。",
         "repro_steps": [
-            "对比导入 `inputs/` 中的长槽沉孔模型与窄圆沉孔模型。",
-            "设置 `enable_support = 0`、`counterbore_hole_bridging = partiallybridge`、`wall_loops = 3`。",
-            "切片后检查沉孔台阶层（Z ≈ 5.0 mm）上 Bridge 轨迹端点伸入实体支撑区的实际锚定深度。",
+            "导入 `inputs/` 中的薄壁沉孔柱（`outer_r=6.20, bore_r=5.00, thru_r=2.50, bore_depth=5.0`）和标准圆形沉孔块（`bore_r=6.50, thru_r=3.00`）。",
+            "设置 `enable_support = 0`、`counterbore_hole_bridging = partiallybridge`、`wall_loops = 2`（并与 `none` 对照）。",
+            "切片后检查牺牲层（`Z = 5.20 mm`）的 `Outer wall` / `Inner wall` 长度损失，以及标准圆形沉孔桥接长线段的径向锚定端点。",
         ],
     },
     "M-324": {
-        "title": "两圈墙实心沉孔牺牲桥（sacrificiallayer）形态学过滤边界",
+        "title": "两圈墙实心沉孔牺牲桥（sacrificiallayer）吞掉整个 ExPolygon 导致牺牲层外墙清零",
         "pr": "PR #13018",
         "lane": "desktop-cli",
-        "source_anchor": "src/libslic3r/PerimeterGenerator.cpp:1727, :1770",
-        "bug_desc": "实心沉孔牺牲桥在仅两圈墙（wall_loops=2）场景下仍用整线距形态学过滤与旧二次偏移，可能导致牺牲层桥区缩小或缺失。",
+        "source_anchor": "src/libslic3r/PerimeterGenerator.cpp:1727, :1770, :1900",
+        "bug_desc": "仅 2 圈墙的薄壁沉孔柱启用 `sacrificiallayer` 时，`PerimeterGenerator.cpp:1770` 以完整 `BRIDGE_INFILL_MARGIN (1.0 mm)` 膨胀桥区，随后第 1900 行 `diff_ex(last, unsupported_filtered)` 吞掉整个外轮廓，导致牺牲桥层（`Z = 5.20 mm`）的外墙与内墙全部消失（0 条）。",
         "repro_steps": [
-            "导入 `inputs/` 中的沉孔方块模型。",
-            "设置 `enable_support = 0`、`counterbore_hole_bridging = sacrificiallayer`，分别以 `wall_loops = 2`（实验组）和 `wall_loops = 4`（对照组）切片。",
-            "对比沉孔台阶层（Z ≈ 5.0 mm）的 Bridge 轨迹条数、桥接总长及外墙/内墙分布。",
+            "导入 `inputs/` 中的薄壁沉孔柱模型（`outer_r=6.20, bore_r=5.00, thru_r=2.50, bore_depth=5.0`）。",
+            "设置 `enable_support = 0`、`wall_loops = 2`，分别以 `counterbore_hole_bridging = sacrificiallayer`（实验组）与 `none`（对照组）切片。",
+            "对比牺牲桥层（`Z = 5.20 mm`）及上下相邻层（`Z = 5.00 / 5.40 mm`）的 `Outer wall`、`Inner wall` 与 `Bridge` 轨迹条数和总长。",
         ],
     },
     "M-328": {
@@ -197,23 +199,23 @@ BUG_SPECS: dict[str, dict[str, Any]] = {
         "pr": "PR #14462",
         "lane": "desktop-cli",
         "source_anchor": "src/libslic3r/GCode.cpp:570 (append_tcr) vs :9156 (append_tcr2)",
-        "bug_desc": "U1 多喷头走 append_tcr2 能正确展开 `{layer_z}`；但单喷头多耗材 + 擦拭塔走旧 `append_tcr` 分支时缺少 `layer_z` 动态上下文，触发切片报错或变量未展开。",
+        "bug_desc": "Snapmaker U1 走 `append_tcr2` 能正确展开 `{layer_z}`；但当 `is_BBL_printer() == true`（如 `printer_model = Bambu Lab X1 Carbon`）且启用擦拭塔时进入 `append_tcr`（`GCode.cpp:570`），展开 `filament_end_gcode` 缺少 `layer_z` 动态上下文，直接抛出 `Not a variable name: {layer_z}` 导致切片失败。",
         "repro_steps": [
-            "打开 `inputs/m364_two_cubes.3mf`（1/2 号双挤出机方块），在耗材结束 G-code 中添加 `; DIAG_LAYER_Z={layer_z}`。",
-            "实验组：开启 `single_extruder_multi_material = 1` + `purge_in_prime_tower = 1` + `enable_prime_tower = 1`（走 `append_tcr`）；对照组：`single_extruder_multi_material = 0`（U1 原生多喷头）。",
-            "对比两组切片退出码、错误日志及 `; DIAG_LAYER_Z=` 展开结果。",
+            "打开 `inputs/m364_two_cubes.3mf`（1/2 号双挤出机方块），在 `filament_end_gcode` 中添加 `; DIAG_LAYER_Z={layer_z}`。",
+            "实验组：设置 `printer_model = Bambu Lab X1 Carbon` + `single_extruder_multi_material = 1` + `purge_in_prime_tower = 1` + `enable_prime_tower = 1`（命中 `append_tcr`）；对照组：Snapmaker U1 原生多喷头（命中 `append_tcr2`）。",
+            "对比两组切片退出码、错误日志（是否报 `filament_end_gcode Parsing error: Not a variable name`）及 `; DIAG_LAYER_Z=` 展开结果。",
         ],
     },
     "V25-256": {
-        "title": "Arachne 开启顶面单墙（only_one_wall_top）误删同层相邻独立窄墙内墙",
+        "title": "Arachne 开启顶面单墙（only_one_wall_top）误删同层窄壁管内墙",
         "pr": "PR #16174",
         "lane": "desktop-cli",
         "source_anchor": "src/libslic3r/PerimeterGenerator.cpp:2180, :2210",
-        "bug_desc": "Arachne 开启顶面单墙时，对整个切片层先按一圈墙生成，随后仅对非顶面区域回补内墙；同层与宽平台相邻的独立窄墙/窄柱可能丢失内墙。",
+        "bug_desc": "按上游 #16174 几何（壁厚 1.186 mm 的 20×30×10 空心方管 + 20×8×5 台阶），Arachne 开启 `only_one_wall_top = 1` 时，先对整层按单墙生成，导致台阶顶面所在层（`Z = 5.00 mm`）上同层延伸的窄壁管内墙几乎全部消失（由 75.05 mm 暴跌至 0.30 mm）。",
         "repro_steps": [
-            "导入 `inputs/` 中的同层宽平台+独立窄墙组合模型（平台顶面 Z=4.0mm，窄墙宽 2.2mm 高 10mm）。",
-            "设置 `wall_generator = arachne`、`wall_loops = 3`，对比 `only_one_wall_top = 1`（实验组）与 `0`（对照组）。",
-            "统计平台顶层附近（Z ∈ [3.4, 4.2]）独立窄墙区域内的 `Inner wall` 挤出路径条数。",
+            "导入 `inputs/` 中的窄壁方管+台阶组合模型（管壁厚 1.186 mm，台阶顶面 Z=5.0 mm，管高 10 mm）。",
+            "设置 `wall_generator = arachne`、`wall_loops = 2`、`outer_wall_line_width = 0.42`、`inner_wall_line_width = 0.45`、`min_bead_width = 85%`、`precise_outer_wall = 1`。",
+            "对比 `only_one_wall_top = 1`（实验组）与 `0`（对照组）在 `Z = 5.00 mm` 纯方管区域内的 `Inner wall` 挤出总长。",
         ],
     },
     "V25-268": {
@@ -698,106 +700,156 @@ def run_cli_pending_cases(
             named_outs,
         )
 
-    # 5. M-322 (PR #13052): Counterbore partial sacrificial bridge anchor-depth normalization
+    # 5. M-322 (PR #13052): Counterbore partial sacrificial bridge anchor overshoot & floating endpoints
     def case_m322(cdir: pathlib.Path, work: pathlib.Path):
-        slot_blk = build_slotted_counterbore_block(bore_x=16.0, bore_y=7.0, thru_x=8.0, thru_y=3.5, cache_dir=cache_dir)
-        circ_blk = build_counterbore_block(size_xy=24.0, through_radius=3.0, bore_radius=6.5, bore_depth=5.0, cache_dir=cache_dir)
+        boss = build_thin_counterbore_boss(outer_radius=6.20, bore_radius=5.00, through_radius=2.50, height=10.0, bore_depth=5.0, cache_dir=cache_dir)
+        circ_blk = build_counterbore_block(size_xy=24.0, height=10.0, through_radius=3.0, bore_radius=6.5, bore_depth=5.0, cache_dir=cache_dir)
 
-        def _measure_bridge(path: pathlib.Path, sub: str, cx: float, cy: float, half_hole_x: float, half_hole_y: float):
-            r = runner.slice(
-                path,
-                CaseOverrides(print={"enable_support": "0", "counterbore_hole_bridging": "partiallybridge", "wall_loops": "3"}),
-                expected_config={"counterbore_hole_bridging": "partiallybridge"},
-                out_dir=work / sub,
-                center_xy=(cx, cy),
-            )
-            g = r.first_plate
-            segs = [s for s in g.extrusion_segments(role="Bridge") if 4.5 <= s.z <= 5.8] if g else []
-            overhang_x = [max(abs(s.x0 - cx), abs(s.x1 - cx)) - half_hole_x for s in segs]
-            overhang_y = [max(abs(s.y0 - cy), abs(s.y1 - cy)) - half_hole_y for s in segs]
-            max_anchor_x = round(max(overhang_x), 3) if overhang_x else 0.0
-            max_anchor_y = round(max(overhang_y), 3) if overhang_y else 0.0
-            return r, {
-                "exit_code": r.exit_code,
-                "bridge_moves_at_step": len(segs),
-                "total_bridge_len_mm": round(sum(s.length for s in segs), 2),
-                "max_anchor_past_hole_x_mm": max_anchor_x,
-                "max_anchor_past_hole_y_mm": max_anchor_y,
+        def _boss_layer_stats(g: ParsedGCode | None, z_target: float = 5.20) -> dict[str, Any]:
+            if not g:
+                return {"outer_wall_moves": 0, "outer_wall_len_mm": 0.0, "inner_wall_moves": 0, "inner_wall_len_mm": 0.0, "bridge_moves": 0, "bridge_len_mm": 0.0}
+            ow = [s for s in g.extrusion_segments(role="Outer wall") if abs(s.z - z_target) < 0.05]
+            iw = [s for s in g.extrusion_segments(role="Inner wall") if abs(s.z - z_target) < 0.05]
+            br = [s for s in g.extrusion_segments(role="Bridge") if abs(s.z - z_target) < 0.05]
+            return {
+                "outer_wall_moves": len(ow),
+                "outer_wall_len_mm": round(sum(s.length for s in ow), 2),
+                "inner_wall_moves": len(iw),
+                "inner_wall_len_mm": round(sum(s.length for s in iw), 2),
+                "bridge_moves": len(br),
+                "bridge_len_mm": round(sum(s.length for s in br), 2),
             }
 
-        r_slot, m_slot = _measure_bridge(slot_blk.path, "slot", 135.0, 135.0, 8.0, 3.5)
-        r_circ, m_circ = _measure_bridge(circ_blk.path, "circ", 135.0, 135.0, 6.5, 6.5)
-        if r_slot.exit_code != 0 or r_circ.exit_code != 0:
+        r_boss_pb = runner.slice(
+            boss.path,
+            CaseOverrides(print={"enable_support": "0", "counterbore_hole_bridging": "partiallybridge", "wall_loops": "2", "layer_height": "0.2", "initial_layer_print_height": "0.2"}),
+            expected_config={"counterbore_hole_bridging": "partiallybridge", "wall_loops": "2"},
+            out_dir=work / "boss_partial",
+            center_xy=(135.0, 135.0),
+        )
+        r_boss_none = runner.slice(
+            boss.path,
+            CaseOverrides(print={"enable_support": "0", "counterbore_hole_bridging": "none", "wall_loops": "2", "layer_height": "0.2", "initial_layer_print_height": "0.2"}),
+            expected_config={"counterbore_hole_bridging": "none", "wall_loops": "2"},
+            out_dir=work / "boss_none",
+            center_xy=(135.0, 135.0),
+        )
+        r_circ_pb = runner.slice(
+            circ_blk.path,
+            CaseOverrides(print={"enable_support": "0", "counterbore_hole_bridging": "partiallybridge", "wall_loops": "3", "layer_height": "0.2", "initial_layer_print_height": "0.2"}),
+            expected_config={"counterbore_hole_bridging": "partiallybridge"},
+            out_dir=work / "circ_partial",
+            center_xy=(135.0, 135.0),
+        )
+
+        b_pb = _boss_layer_stats(r_boss_pb.first_plate, 5.20)
+        b_none = _boss_layer_stats(r_boss_none.first_plate, 5.20)
+
+        # Radial anchor audit on circular counterbore (bore_r = 6.5 mm)
+        g_circ = r_circ_pb.first_plate
+        floating_long: list[dict[str, Any]] = []
+        long_span_count = 0
+        if g_circ:
+            ow46 = [s for s in g_circ.extrusion_segments(role="Outer wall") if abs(s.z - 4.6) < 0.05]
+            cx = 0.5 * (min(s.x0 for s in ow46) + max(s.x0 for s in ow46)) if ow46 else 135.0
+            cy = 0.5 * (min(s.y0 for s in ow46) + max(s.y0 for s in ow46)) if ow46 else 135.0
+            for s in g_circ.extrusion_segments(role="Bridge"):
+                if 4.8 <= s.z <= 5.6 and s.length > 1.0:
+                    long_span_count += 1
+                    r0 = math.hypot(s.x0 - cx, s.y0 - cy) - 6.5
+                    r1 = math.hypot(s.x1 - cx, s.y1 - cy) - 6.5
+                    if r0 < -0.1 or r1 < -0.1:
+                        floating_long.append({"len_mm": round(s.length, 2), "r0_past_bore_mm": round(r0, 3), "r1_past_bore_mm": round(r1, 3), "z": s.z})
+
+        if r_boss_pb.exit_code != 0 or r_boss_none.exit_code != 0 or r_circ_pb.exit_code != 0:
             verdict = "FAIL"
-        elif m_slot["bridge_moves_at_step"] == 0 and m_circ["bridge_moves_at_step"] == 0:
+        elif b_pb["bridge_moves"] == 0 and long_span_count == 0:
             verdict = "NOT_TRIGGERED"
         else:
-            # Check anchor asymmetry or excessive anchor penetration (> 3.0 mm or >1.5mm diff between geometries)
-            slot_anc = max(m_slot["max_anchor_past_hole_x_mm"], m_slot["max_anchor_past_hole_y_mm"])
-            circ_anc = max(m_circ["max_anchor_past_hole_x_mm"], m_circ["max_anchor_past_hole_y_mm"])
-            verdict = "REPRODUCED" if (abs(slot_anc - circ_anc) > 1.2 or slot_anc > 3.0 or circ_anc > 3.0 or slot_anc < 0.2) else "PASS"
+            ow_shredded = b_none["outer_wall_len_mm"] > 20.0 and b_pb["outer_wall_len_mm"] < b_none["outer_wall_len_mm"] * 0.75
+            iw_wiped = b_none["inner_wall_len_mm"] > 20.0 and b_pb["inner_wall_len_mm"] < b_none["inner_wall_len_mm"] * 0.25
+            verdict = "REPRODUCED" if ((ow_shredded and iw_wiped) or len(floating_long) > 0) else "PASS"
+
         named_outs: list[pathlib.Path] = []
-        for src, nm in ((r_slot.output_3mf, "m322_slot_partial.gcode.3mf"), (r_circ.output_3mf, "m322_circ_partial.gcode.3mf")):
+        for src, nm in (
+            (r_boss_pb.output_3mf, "m322_boss_partial.gcode.3mf"),
+            (r_boss_none.output_3mf, "m322_boss_none.gcode.3mf"),
+            (r_circ_pb.output_3mf, "m322_circ_partial.gcode.3mf"),
+        ):
             if src and src.is_file():
                 dst = work / nm
                 shutil.copy2(src, dst)
                 named_outs.append(dst)
         return (
-            {"slotted_counterbore": m_slot, "circular_counterbore": m_circ, "verdict": verdict},
-            [slot_blk.path, circ_blk.path],
+            {
+                "thin_boss_z520_partiallybridge": b_pb,
+                "thin_boss_z520_none_ctrl": b_none,
+                "circular_counterbore_long_spans": long_span_count,
+                "circular_counterbore_floating_long_count": len(floating_long),
+                "circular_counterbore_floating_sample": floating_long[:6],
+                "verdict": verdict,
+            },
+            [boss.path, circ_blk.path],
             named_outs,
         )
 
-    # 6. M-324 (PR #13018): 2-wall solid counterbore sacrificial layer filtering
+    # 6. M-324 (PR #13018 / #12953): 2-wall thin counterbore boss sacrificial bridge swallows entire perimeter
     def case_m324(cdir: pathlib.Path, work: pathlib.Path):
-        cb = build_counterbore_block(size_xy=24.0, through_radius=3.0, bore_radius=6.5, bore_depth=5.0, cache_dir=cache_dir)
-        r_w2 = runner.slice(
-            cb.path,
-            CaseOverrides(print={"enable_support": "0", "counterbore_hole_bridging": "sacrificiallayer", "wall_loops": "2"}),
+        boss = build_thin_counterbore_boss(outer_radius=6.20, bore_radius=5.00, through_radius=2.50, height=10.0, bore_depth=5.0, cache_dir=cache_dir)
+        r_sac = runner.slice(
+            boss.path,
+            CaseOverrides(print={"enable_support": "0", "counterbore_hole_bridging": "sacrificiallayer", "wall_loops": "2", "layer_height": "0.2", "initial_layer_print_height": "0.2"}),
             expected_config={"counterbore_hole_bridging": "sacrificiallayer", "wall_loops": "2"},
-            out_dir=work / "walls_2",
+            out_dir=work / "sacrificial_w2",
         )
-        r_w4 = runner.slice(
-            cb.path,
-            CaseOverrides(print={"enable_support": "0", "counterbore_hole_bridging": "sacrificiallayer", "wall_loops": "4"}),
-            expected_config={"counterbore_hole_bridging": "sacrificiallayer", "wall_loops": "4"},
-            out_dir=work / "walls_4",
+        r_none = runner.slice(
+            boss.path,
+            CaseOverrides(print={"enable_support": "0", "counterbore_hole_bridging": "none", "wall_loops": "2", "layer_height": "0.2", "initial_layer_print_height": "0.2"}),
+            expected_config={"counterbore_hole_bridging": "none", "wall_loops": "2"},
+            out_dir=work / "none_w2_ctrl",
         )
 
-        def _step_stats(g: ParsedGCode | None) -> dict[str, Any]:
+        def _layers_around_step(g: ParsedGCode | None) -> dict[str, Any]:
+            out_ly: dict[str, Any] = {}
             if not g:
-                return {"bridge_moves": 0, "bridge_len_mm": 0.0, "inner_wall_moves": 0}
-            b = [s for s in g.extrusion_segments(role="Bridge") if 4.5 <= s.z <= 5.8]
-            iw = [s for s in g.extrusion_segments(role="Inner wall") if 4.5 <= s.z <= 5.8]
-            ow = [s for s in g.extrusion_segments(role="Outer wall") if 4.5 <= s.z <= 5.8]
-            return {
-                "bridge_moves": len(b),
-                "bridge_len_mm": round(sum(s.length for s in b), 2),
-                "inner_wall_moves": len(iw),
-                "outer_wall_moves": len(ow),
-            }
+                return out_ly
+            for zt in (5.00, 5.20, 5.40):
+                ow = [s for s in g.extrusion_segments(role="Outer wall") if abs(s.z - zt) < 0.05]
+                iw = [s for s in g.extrusion_segments(role="Inner wall") if abs(s.z - zt) < 0.05]
+                br = [s for s in g.extrusion_segments(role="Bridge") if abs(s.z - zt) < 0.05]
+                out_ly[f"z_{zt:.2f}"] = {
+                    "outer_wall_moves": len(ow),
+                    "outer_wall_len_mm": round(sum(s.length for s in ow), 2),
+                    "inner_wall_moves": len(iw),
+                    "inner_wall_len_mm": round(sum(s.length for s in iw), 2),
+                    "bridge_moves": len(br),
+                    "bridge_len_mm": round(sum(s.length for s in br), 2),
+                }
+            return out_ly
 
-        s2 = _step_stats(r_w2.first_plate)
-        s4 = _step_stats(r_w4.first_plate)
-        if r_w2.exit_code != 0 or r_w4.exit_code != 0:
+        s_sac = _layers_around_step(r_sac.first_plate)
+        s_none = _layers_around_step(r_none.first_plate)
+        z52_sac = s_sac.get("z_5.20", {})
+        z52_none = s_none.get("z_5.20", {})
+        if r_sac.exit_code != 0 or r_none.exit_code != 0:
             verdict = "FAIL"
-        elif s4["bridge_moves"] == 0 and s2["bridge_moves"] == 0:
+        elif z52_sac.get("bridge_moves", 0) == 0:
             verdict = "NOT_TRIGGERED"
-        elif s2["bridge_moves"] == 0 and s4["bridge_moves"] > 0:
+        elif z52_sac.get("outer_wall_moves", 0) == 0 and z52_none.get("outer_wall_moves", 0) >= 20:
             verdict = "REPRODUCED"
-        elif s4["bridge_len_mm"] > 10.0 and s2["bridge_len_mm"] < s4["bridge_len_mm"] * 0.70:
+        elif z52_none.get("outer_wall_len_mm", 0.0) > 20.0 and z52_sac.get("outer_wall_len_mm", 0.0) < z52_none["outer_wall_len_mm"] * 0.5:
             verdict = "REPRODUCED"
         else:
             verdict = "PASS"
         named_outs: list[pathlib.Path] = []
-        for src, nm in ((r_w2.output_3mf, "m324_walls2.gcode.3mf"), (r_w4.output_3mf, "m324_walls4.gcode.3mf")):
+        for src, nm in ((r_sac.output_3mf, "m324_boss_sacrificial_w2.gcode.3mf"), (r_none.output_3mf, "m324_boss_none_w2.gcode.3mf")):
             if src and src.is_file():
                 dst = work / nm
                 shutil.copy2(src, dst)
                 named_outs.append(dst)
         return (
-            {"walls_2": s2, "walls_4_ctrl": s4, "verdict": verdict},
-            [cb.path],
+            {"sacrificiallayer_w2": s_sac, "none_w2_ctrl": s_none, "verdict": verdict},
+            [boss.path],
             named_outs,
         )
 
@@ -954,10 +1006,15 @@ def run_cli_pending_cases(
             work / "m364_two_cubes.3mf",
         )
         flush_mat = ["0", "270", "270", "270", "270", "0", "270", "270", "270", "270", "0", "270", "270", "270", "270", "0"]
-        r_single = runner.slice(
+        # Experiment: printer_model="Bambu Lab X1 Carbon" sets Print::is_BBL_printer()=true -> hits GCode.cpp:570 append_tcr()
+        r_bbl = runner.slice(
             asm_3mf,
             CaseOverrides(
-                printer={"single_extruder_multi_material": "1", "purge_in_prime_tower": "1"},
+                printer={
+                    "printer_model": "Bambu Lab X1 Carbon",
+                    "single_extruder_multi_material": "1",
+                    "purge_in_prime_tower": "1",
+                },
                 print={
                     "enable_prime_tower": "1",
                     "ooze_prevention": "0",
@@ -971,10 +1028,11 @@ def run_cli_pending_cases(
                     1: {"filament_end_gcode": ["; DIAG_LAYER_Z={layer_z}\n"]},
                 },
             ),
-            out_dir=work / "single_nozzle_tcr",
+            out_dir=work / "bbl_append_tcr",
             track_comment_prefixes=("; DIAG_LAYER_Z=",),
         )
-        r_multi = runner.slice(
+        # Control: Snapmaker U1 multi-nozzle (is_BBL_printer()=false -> hits append_tcr2 -> set_extruder)
+        r_u1 = runner.slice(
             asm_3mf,
             CaseOverrides(
                 printer={"single_extruder_multi_material": "0"},
@@ -984,100 +1042,110 @@ def run_cli_pending_cases(
                     1: {"filament_end_gcode": ["; DIAG_LAYER_Z={layer_z}\n"]},
                 },
             ),
-            out_dir=work / "u1_multi_nozzle_ctrl",
+            out_dir=work / "u1_append_tcr2_ctrl",
             track_comment_prefixes=("; DIAG_LAYER_Z=",),
         )
-        single_diag = r_single.first_plate.extract_comment_values("; DIAG_LAYER_Z=") if r_single.first_plate else []
-        multi_diag = r_multi.first_plate.extract_comment_values("; DIAG_LAYER_Z=") if r_multi.first_plate else []
-        err_blob = (r_single.stdout + "\n" + r_single.stderr)[-600:]
-        has_layer_z_err = ("layer_z" in err_blob.lower()) or ("not a valid" in err_blob.lower()) or ("unknown variable" in err_blob.lower())
-        unexpanded = [d for d in single_diag if "{" in d.get("value", "") or not d.get("value", "").replace(".", "", 1).isdigit()]
+        bbl_diag = r_bbl.first_plate.extract_comment_values("; DIAG_LAYER_Z=") if r_bbl.first_plate else []
+        u1_diag = r_u1.first_plate.extract_comment_values("; DIAG_LAYER_Z=") if r_u1.first_plate else []
+        err_blob = (r_bbl.stdout + "\n" + r_bbl.stderr)[-800:]
+        has_layer_z_err = (
+            ("not a variable name" in err_blob.lower() and "layer_z" in err_blob.lower())
+            or ("filament_end_gcode parsing error" in err_blob.lower())
+            or ("unknown variable" in err_blob.lower())
+        )
+        unexpanded = [d for d in bbl_diag if "{" in d.get("value", "") or not d.get("value", "").replace(".", "", 1).isdigit()]
         if has_layer_z_err or unexpanded:
             verdict = "REPRODUCED"
-        elif r_single.exit_code != 0:
+        elif r_bbl.exit_code != 0:
             verdict = "FAIL"
-        elif not single_diag:
+        elif not bbl_diag:
             verdict = "NOT_TRIGGERED"
         else:
             verdict = "PASS"
         named_outs: list[pathlib.Path] = []
-        for src, nm in ((r_single.output_3mf, "m364_single_nozzle.gcode.3mf"), (r_multi.output_3mf, "m364_u1_multi_ctrl.gcode.3mf")):
+        for src, nm in ((r_bbl.output_3mf, "m364_bbl_append_tcr.gcode.3mf"), (r_u1.output_3mf, "m364_u1_multi_ctrl.gcode.3mf")):
             if src and src.is_file():
                 dst = work / nm
                 shutil.copy2(src, dst)
                 named_outs.append(dst)
         return (
             {
-                "single_nozzle_exit": r_single.exit_code,
-                "single_nozzle_diag_count": len(single_diag),
-                "single_nozzle_unexpanded": unexpanded[:5],
-                "single_nozzle_stderr_tail": err_blob,
-                "u1_multi_exit": r_multi.exit_code,
-                "u1_multi_diag_count": len(multi_diag),
-                "u1_multi_diag_sample": multi_diag[:3],
+                "bbl_append_tcr_exit": r_bbl.exit_code,
+                "bbl_append_tcr_layer_z_error": has_layer_z_err,
+                "bbl_append_tcr_stderr_tail": r_bbl.stderr[-500:],
+                "bbl_append_tcr_diag_count": len(bbl_diag),
+                "u1_append_tcr2_ctrl_exit": r_u1.exit_code,
+                "u1_append_tcr2_ctrl_diag_count": len(u1_diag),
+                "u1_append_tcr2_ctrl_sample": u1_diag[:3],
                 "verdict": verdict,
             },
             [asm_3mf],
             named_outs,
         )
 
-    # 10. V25-256 (PR #16174): Arachne only_one_wall_top drops inner walls on adjacent narrow wall
+    # 10. V25-256 (PR #16174): Arachne only_one_wall_top drops inner walls on adjacent narrow tube wall
     def case_v25_256(cdir: pathlib.Path, work: pathlib.Path):
-        fix = build_island_and_narrow_wall(
-            plateau_size=(18.0, 20.0, 4.0),
-            wall_width=2.2,
-            wall_length=18.0,
-            wall_height=10.0,
-            gap_x=6.0,
+        fix = build_narrow_tube_with_step(
+            tube_x=20.0,
+            tube_y=30.0,
+            tube_h=10.0,
+            wall_thickness=1.186,
+            step_y=8.0,
+            step_h=5.0,
             cache_dir=cache_dir,
         )
-        wx0, wx1 = fix.metadata["wall_local_x_range"]
-        cx = 135.0
-        abs_wx0, abs_wx1 = cx + wx0 - 0.5, cx + wx1 + 0.5
-
+        cx, cy = 135.0, 135.0
+        base_print = {
+            "wall_generator": "arachne",
+            "wall_loops": "2",
+            "outer_wall_line_width": "0.42",
+            "inner_wall_line_width": "0.45",
+            "min_bead_width": "85%",
+            "precise_outer_wall": "1",
+            "layer_height": "0.2",
+            "initial_layer_print_height": "0.2",
+        }
         r_on = runner.slice(
             fix.path,
-            CaseOverrides(print={"wall_generator": "arachne", "only_one_wall_top": "1", "wall_loops": "3", "layer_height": "0.2"}),
-            expected_config={"wall_generator": "arachne", "only_one_wall_top": "1", "wall_loops": "3"},
+            CaseOverrides(print={**base_print, "only_one_wall_top": "1"}),
+            expected_config={"wall_generator": "arachne", "only_one_wall_top": "1", "wall_loops": "2"},
             out_dir=work / "one_wall_top_on",
-            center_xy=(cx, 135.0),
+            center_xy=(cx, cy),
         )
         r_off = runner.slice(
             fix.path,
-            CaseOverrides(print={"wall_generator": "arachne", "only_one_wall_top": "0", "wall_loops": "3", "layer_height": "0.2"}),
-            expected_config={"wall_generator": "arachne", "only_one_wall_top": "0", "wall_loops": "3"},
+            CaseOverrides(print={**base_print, "only_one_wall_top": "0"}),
+            expected_config={"wall_generator": "arachne", "only_one_wall_top": "0", "wall_loops": "2"},
             out_dir=work / "one_wall_top_off",
-            center_xy=(cx, 135.0),
+            center_xy=(cx, cy),
         )
 
-        def _narrow_inner_at_top(g: ParsedGCode | None) -> dict[str, Any]:
+        def _tube_inner_stats(g: ParsedGCode | None) -> dict[str, Any]:
             if not g:
-                return {"inner_moves_at_plateau_top": 0, "outer_moves_at_plateau_top": 0, "inner_moves_above_top": 0}
-            in_top = [
-                s for s in g.extrusion_segments(role="Inner wall")
-                if 3.65 <= s.z <= 4.15 and abs_wx0 <= 0.5 * (s.x0 + s.x1) <= abs_wx1
-            ]
-            out_top = [
-                s for s in g.extrusion_segments(role="Outer wall")
-                if 3.65 <= s.z <= 4.15 and abs_wx0 <= 0.5 * (s.x0 + s.x1) <= abs_wx1
-            ]
-            in_above = [
-                s for s in g.extrusion_segments(role="Inner wall")
-                if 5.0 <= s.z <= 6.0 and abs_wx0 <= 0.5 * (s.x0 + s.x1) <= abs_wx1
-            ]
-            return {
-                "inner_moves_at_plateau_top": len(in_top),
-                "outer_moves_at_plateau_top": len(out_top),
-                "inner_moves_above_top": len(in_above),
-            }
+                return {"tube_y_min_filter": 0.0, "layers": {}}
+            ys_52 = [s.y0 for s in g.extrusion_segments(role="Outer wall") if abs(s.z - 5.20) < 0.05]
+            y_cut = (min(ys_52) + 2.0) if ys_52 else (cy - 10.0)
+            layers: dict[str, Any] = {}
+            for zt in (4.80, 5.00, 5.20):
+                iw = [s for s in g.extrusion_segments(role="Inner wall") if abs(s.z - zt) < 0.05 and 0.5 * (s.y0 + s.y1) > y_cut]
+                ow = [s for s in g.extrusion_segments(role="Outer wall") if abs(s.z - zt) < 0.05 and 0.5 * (s.y0 + s.y1) > y_cut]
+                layers[f"z_{zt:.2f}"] = {
+                    "inner_wall_moves": len(iw),
+                    "inner_wall_len_mm": round(sum(s.length for s in iw), 2),
+                    "outer_wall_moves": len(ow),
+                    "outer_wall_len_mm": round(sum(s.length for s in ow), 2),
+                }
+            return {"tube_y_min_filter": round(y_cut, 2), "layers": layers}
 
-        m_on = _narrow_inner_at_top(r_on.first_plate)
-        m_off = _narrow_inner_at_top(r_off.first_plate)
+        m_on = _tube_inner_stats(r_on.first_plate)
+        m_off = _tube_inner_stats(r_off.first_plate)
+        on_50 = m_on["layers"].get("z_5.00", {})
+        off_50 = m_off["layers"].get("z_5.00", {})
         if r_on.exit_code != 0 or r_off.exit_code != 0:
             verdict = "FAIL"
-        elif m_off["inner_moves_at_plateau_top"] == 0:
+        elif off_50.get("inner_wall_len_mm", 0.0) < 10.0:
             verdict = "NOT_TRIGGERED"
-        elif m_on["inner_moves_at_plateau_top"] < m_off["inner_moves_at_plateau_top"] * 0.5:
+        elif on_50.get("inner_wall_len_mm", 0.0) < off_50["inner_wall_len_mm"] * 0.5:
             verdict = "REPRODUCED"
         else:
             verdict = "PASS"
@@ -1089,9 +1157,9 @@ def run_cli_pending_cases(
                 named_outs.append(dst)
         return (
             {
-                "narrow_wall_abs_x_range": [round(abs_wx0, 2), round(abs_wx1, 2)],
                 "only_one_wall_top_on": m_on,
-                "only_one_wall_top_off": m_off,
+                "only_one_wall_top_off_ctrl": m_off,
+                "z500_inner_wall_retention_ratio": round(on_50.get("inner_wall_len_mm", 0.0) / max(off_50.get("inner_wall_len_mm", 1e-6), 1e-6), 4),
                 "verdict": verdict,
             },
             [fix.path],
@@ -1203,6 +1271,8 @@ def run_gui_pending_cases(
         return []
 
     results: list[dict[str, Any]] = []
+    m313_gpu_ctrl: dict[str, Any] = {}
+
     with OrcaSession(exe_path, settle_seconds=8.0, auto_seed_u1=True) as client:
         client.set_auto_modal(policy="accept", clear_history=True)
 
@@ -1338,47 +1408,37 @@ def run_gui_pending_cases(
                 [p for p in (out_3mf, shot_p) if p.is_file()],
             )
 
-        # 15. M-313 (PR #13179): Rectangular bed erCustom G2/G3 arc out-of-bounds false positive
-        def case_m313(cdir: pathlib.Path, work: pathlib.Path):
-            client.reset_dirty_presets()
-            client.new_project()
-            time.sleep(0.6)
-            box = build_box(24.0, 24.0, 4.0, cache_dir=cache_dir)
-            client.load_files([str(box.path)])
-            client.set_object_transform(0, offset=[135.0, 135.0, 2.0])
-            # Inject an in-bounds custom G2 arc in layer_change_gcode (erCustom role)
-            # that sweeps safely inside bed [0.5..270.5] with large radius whose bounding box touches edge
-            apply_overrides_via_bridge(
-                client,
-                CaseOverrides(
-                    printer={
-                        "layer_change_gcode": ";AFTER_LAYER_CHANGE\nG90\nG0 X15 Y15 F12000\nG2 X25 Y25 I5 J5\n",
-                    },
-                    print={"enable_arc_fitting": 1, "layer_height": 0.2},
-                ),
-            )
-            client.slice_and_wait(timeout_ms=120000)
-            plate = client.plate_state().get("plate", {})
-            raw_notifs = client.notifications()
-            notifs = raw_notifs if isinstance(raw_notifs, list) else raw_notifs.get("notifications", [])
-            active_notifs = [n.get("text1", "") for n in notifs if not n.get("finished", True)]
-            out_3mf = work / "m313_custom_arc.gcode.3mf"
-            client.export_3mf(str(out_3mf), with_gcode=True)
-            shot_p = work / "m313_preview.png"
-            _shot(shot_p)
-            outside = bool(plate.get("toolpath_outside"))
-            outside_warn = any("outside" in t.lower() or "boundary" in t.lower() or "超出" in t for t in active_notifs)
-            return (
-                {
-                    "slice_result_valid": plate.get("slice_result_valid"),
-                    "toolpath_outside": outside,
-                    "slice_warnings": plate.get("slice_warnings", []),
-                    "active_notifications": active_notifs,
-                    "verdict": "REPRODUCED" if (outside or outside_warn) else "PASS",
-                },
-                [box.path],
-                [p for p in (out_3mf, shot_p) if p.is_file()],
-            )
+        # 15. M-313 (PR #13179): GPU loader control run (CPU legacy loader runs in dedicated session below)
+        if selected is None or "M-313" in selected:
+            try:
+                box_m313 = build_box(24.0, 24.0, 4.0, cache_dir=cache_dir)
+                client.reset_dirty_presets()
+                client.new_project()
+                time.sleep(0.6)
+                client.load_files([str(box_m313.path)])
+                client.set_object_transform(0, offset=[135.0, 135.0, 2.0])
+                apply_overrides_via_bridge(
+                    client,
+                    CaseOverrides(
+                        printer={
+                            "layer_change_gcode": ";AFTER_LAYER_CHANGE\nM83\n;TYPE:Custom\nG90\nG0 X1 Y1 F6000\nG2 X1 Y21 I-15 J10 E2.0\n",
+                        },
+                        print={"enable_arc_fitting": 1, "layer_height": 0.2},
+                    ),
+                )
+                client.slice_and_wait(timeout_ms=120000)
+                client.select_view("Preview", no_slice=True)
+                time.sleep(2.0)
+                pl_gpu = client.plate_state().get("plate", {})
+                raw_n = client.notifications()
+                nl = raw_n if isinstance(raw_n, list) else raw_n.get("notifications", [])
+                m313_gpu_ctrl = {
+                    "slice_result_valid": pl_gpu.get("slice_result_valid"),
+                    "toolpath_outside": bool(pl_gpu.get("toolpath_outside")),
+                    "active_notifications": [n.get("text1", "") or n.get("ori_text", "") for n in nl if not n.get("finished", True)],
+                }
+            except Exception as exc:
+                m313_gpu_ctrl = {"error": str(exc)}
 
         # 16. V25-293 (PR #17000): Unused extruder 2 max_layer_height triggers false prime-tower warning
         def case_v25_293(cdir: pathlib.Path, work: pathlib.Path):
@@ -1441,10 +1501,101 @@ def run_gui_pending_cases(
         for cid, fn in [
             ("M-254", case_m254),
             ("M-284", case_m284),
-            ("M-313", case_m313),
             ("V25-293", case_v25_293),
         ]:
             _exec(cid, fn)
+
+    # Dedicated CPU legacy loader session for M-313 (gcode_preview_gpu_accel = false -> GCodeViewer.cpp:2740)
+    if selected is None or "M-313" in selected:
+        cdir = out_dir / "M-313"
+        work = cdir / "_work"
+        work.mkdir(parents=True, exist_ok=True)
+        t0 = time.perf_counter()
+        box = build_box(24.0, 24.0, 4.0, cache_dir=cache_dir)
+        out_files: list[pathlib.Path] = []
+        try:
+            with OrcaSession(
+                exe_path,
+                settle_seconds=8.0,
+                auto_seed_u1=True,
+                conf_overrides={"app": {"gcode_preview_gpu_accel": False}},
+            ) as cpu_client:
+                cpu_client.set_auto_modal(policy="accept", clear_history=True)
+
+                def _probe_cpu(gcode_snippet: str, tag: str, save_evidence: bool) -> dict[str, Any]:
+                    cpu_client.reset_dirty_presets()
+                    cpu_client.new_project()
+                    time.sleep(0.6)
+                    cpu_client.load_files([str(box.path)])
+                    cpu_client.set_object_transform(0, offset=[135.0, 135.0, 2.0])
+                    apply_overrides_via_bridge(
+                        cpu_client,
+                        CaseOverrides(
+                            printer={"layer_change_gcode": gcode_snippet},
+                            print={"enable_arc_fitting": 1, "layer_height": 0.2},
+                        ),
+                    )
+                    cpu_client.slice_and_wait(timeout_ms=120000)
+                    cpu_client.select_view("Preview", no_slice=True)
+                    time.sleep(2.5)
+                    pl = cpu_client.plate_state().get("plate", {})
+                    raw_n = cpu_client.notifications()
+                    nl = raw_n if isinstance(raw_n, list) else raw_n.get("notifications", [])
+                    active = [n.get("text1", "") or n.get("ori_text", "") for n in nl if not n.get("finished", True)]
+                    logs = cpu_client.logs(tail=40, grep="load_toolpaths").get("lines", [])
+                    if save_evidence:
+                        out_3mf = work / f"m313_{tag}.gcode.3mf"
+                        cpu_client.export_3mf(str(out_3mf), with_gcode=True)
+                        if out_3mf.is_file():
+                            out_files.append(out_3mf)
+                        shot_p = work / f"m313_{tag}_preview.png"
+                        _shot(shot_p)
+                        if shot_p.is_file():
+                            out_files.append(shot_p)
+                    return {
+                        "slice_result_valid": pl.get("slice_result_valid"),
+                        "toolpath_outside": bool(pl.get("toolpath_outside")),
+                        "active_notifications": active,
+                        "load_toolpaths_logs": logs[-4:],
+                    }
+
+                cpu_arc = _probe_cpu(
+                    ";AFTER_LAYER_CHANGE\nM83\n;TYPE:Custom\nG90\nG0 X1 Y1 F6000\nG2 X1 Y21 I-15 J10 E2.0\n",
+                    "cpu_custom_arc",
+                    True,
+                )
+                cpu_lin = _probe_cpu(
+                    ";AFTER_LAYER_CHANGE\nM83\n;TYPE:Custom\nG90\nG0 X1 Y1 F6000\nG1 X-15 Y10 E2.0\n",
+                    "cpu_custom_linear",
+                    False,
+                )
+                reproduced = (
+                    bool(cpu_arc.get("toolpath_outside"))
+                    and (not bool(cpu_lin.get("toolpath_outside")))
+                    and (not bool(m313_gpu_ctrl.get("toolpath_outside")))
+                )
+                res_m313: dict[str, Any] = {
+                    "case_id": "M-313",
+                    "lane": "desktop-gui-bridge",
+                    "ref": f"Feishu M-313 ({BUG_SPECS['M-313']['pr']})",
+                    "cpu_legacy_custom_arc_exp": cpu_arc,
+                    "cpu_legacy_custom_linear_ctrl": cpu_lin,
+                    "gpu_loader_custom_arc_ctrl": m313_gpu_ctrl,
+                    "verdict": "REPRODUCED" if reproduced else "PASS",
+                    "wall_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                }
+        except Exception as exc:
+            res_m313 = {
+                "case_id": "M-313",
+                "lane": "desktop-gui-bridge",
+                "ref": f"Feishu M-313 ({BUG_SPECS['M-313']['pr']})",
+                "verdict": "ERROR",
+                "error": str(exc),
+                "traceback": traceback.format_exc(),
+                "wall_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            }
+        _finalize_case_folder(cdir, "M-313", res_m313, [box.path], out_files, cases_mirror_dir)
+        results.append(res_m313)
 
     return results
 
@@ -1460,7 +1611,7 @@ def run_gui_crosscheck_cases(
     GUI Bridge cross-verification for wipe-tower / firmware-retraction CLI cases (M-288, M-307, M-364)
     to confirm whether real GUI Plater/PartPlate behavior matches headless CLI output.
     """
-    targets = ("M-288", "M-307", "M-364")
+    targets = ("M-288", "M-307", "M-312", "M-364")
     if selected is not None and not any(t in selected for t in targets):
         return {}
 
@@ -1722,34 +1873,114 @@ def run_gui_crosscheck_cases(
             except Exception as exc:
                 _merge("M-364", {"lane": "desktop-gui-bridge", "verdict": "ERROR", "error": str(exc)}, [])
 
+        # 4. M-312 GUI Escalation Cross-Check (independent support Z consistency in live GUI)
+        if selected is None or "M-312" in selected:
+            try:
+                work = out_dir / "M-312" / "_gui_xc"
+                work.mkdir(parents=True, exist_ok=True)
+                ped = build_stepped_overhang_pedestal(cache_dir=cache_dir)
+                client.reset_dirty_presets()
+                client.new_project()
+                time.sleep(0.6)
+                client.load_files([str(ped.path)])
+                client.set_object_transform(0, offset=[135.0, 135.0, 11.0])
+                apply_overrides_via_bridge(
+                    client,
+                    CaseOverrides(
+                        print={
+                            "enable_support": 1,
+                            "support_type": "normal(auto)",
+                            "support_on_build_plate_only": 0,
+                            "independent_support_layer_height": 1,
+                            "support_top_z_distance": 0.16,
+                            "avoid_crossing_perimeters": 1,
+                        },
+                    ),
+                )
+                client.slice_and_wait(timeout_ms=120000)
+                pl = client.plate_state().get("plate", {})
+                shot_p = work / "m312_gui_preview.png"
+                _shot(shot_p)
+                out_3mf = work / "m312_gui_support.gcode.3mf"
+                sup_chk: dict[str, Any] = {"checked": 0, "mismatch_count": 0}
+                same_xy_gui = 0
+                if pl.get("slice_result_valid"):
+                    client.export_3mf(str(out_3mf), with_gcode=True)
+                    _, gpl = parse_gcode_3mf(out_3mf)
+                    g = next(iter(gpl.values())) if gpl else None
+                    if g:
+                        sup_chk = g.check_support_z_consistency(tol_mm=0.05)
+                        sup_by_ly: dict[int, list] = {}
+                        for s in g.extrusion_segments(role_prefix="Support"):
+                            sup_by_ly.setdefault(s.layer_idx, []).append(s)
+                        lys = sorted(sup_by_ly)
+                        for i in range(1, len(lys)):
+                            if math.hypot(sup_by_ly[lys[i]][0].x0 - sup_by_ly[lys[i - 1]][-1].x1, sup_by_ly[lys[i]][0].y0 - sup_by_ly[lys[i - 1]][-1].y1) < 0.05:
+                                same_xy_gui += 1
+                xc_verdict = (
+                    "FAIL" if not pl.get("slice_result_valid") else
+                    "REPRODUCED" if sup_chk.get("mismatch_count", 0) > 0 else
+                    "NOT_TRIGGERED" if sup_chk.get("checked", 0) == 0 else
+                    "PASS"
+                )
+                _merge(
+                    "M-312",
+                    {
+                        "lane": "desktop-gui-bridge",
+                        "slice_result_valid": pl.get("slice_result_valid"),
+                        "support_z_check": sup_chk,
+                        "same_xy_layer_transitions": same_xy_gui,
+                        "verdict": xc_verdict,
+                    },
+                    [p for p in (out_3mf, shot_p) if p.is_file()],
+                )
+            except Exception as exc:
+                _merge("M-312", {"lane": "desktop-gui-bridge", "verdict": "ERROR", "error": str(exc)}, [])
+
     return xc_results
 
 
 def _write_top_summary(out_dir: pathlib.Path, report: dict[str, Any], cases_mirror_dir: pathlib.Path | None) -> None:
+    def _build_md(cases_list: list[dict[str, Any]]) -> str:
+        exe_p = pathlib.Path(report["exe"])
+        portable_exe = f"~/orca-test-bridge/.work/{exe_p.parent.name}/{exe_p.name}"
+        lines = [
+            "# 飞书「02 待核实」16 条算法 Bug 自动化实机验证总览",
+            "",
+            f"- **执行时间**：`{report['timestamp']}`",
+            f"- **被测构建**：`{portable_exe}`",
+            f"- **总用例数**：`{len(cases_list)}`（REPRODUCED: `{sum(1 for c in cases_list if c.get('verdict') == 'REPRODUCED')}` / PASS: `{sum(1 for c in cases_list if c.get('verdict') == 'PASS')}` / NOT_TRIGGERED: `{sum(1 for c in cases_list if c.get('verdict') == 'NOT_TRIGGERED')}` / FAIL/ERROR: `{sum(1 for c in cases_list if c.get('verdict') in ('FAIL', 'ERROR'))}`）",
+            "",
+            "| 编号 | 上游 PR | 通道 | 判定 | 耗时 (ms) | 专用案例目录 |",
+            "|---|---|---|---|---|---|",
+        ]
+        for c in sorted(cases_list, key=lambda x: x["case_id"]):
+            cid = c["case_id"]
+            spec = BUG_SPECS[cid]
+            lane_str = c.get("lane", spec["lane"])
+            if c.get("gui_crosscheck") and "gui" not in str(lane_str):
+                lane_str = f"{lane_str} + desktop-gui-bridge"
+            lines.append(
+                f"| **{cid}** | {spec['pr']} | `{lane_str}` | **`{c.get('verdict')}`** | {c.get('wall_ms', 0)} | [{cid}/README.md]({cid}/README.md) |"
+            )
+        return "\n".join(lines) + "\n"
+
     all_cases = report["cli_cases"] + report["gui_cases"]
-    exe_p = pathlib.Path(report["exe"])
-    portable_exe = f"~/orca-test-bridge/.work/{exe_p.parent.name}/{exe_p.name}"
-    lines = [
-        "# 飞书「02 待核实」16 条算法 Bug 自动化实机验证总览",
-        "",
-        f"- **执行时间**：`{report['timestamp']}`",
-        f"- **被测构建**：`{portable_exe}`",
-        f"- **总用例数**：`{len(all_cases)}`（REPRODUCED: `{sum(1 for c in all_cases if c.get('verdict') == 'REPRODUCED')}` / PASS: `{sum(1 for c in all_cases if c.get('verdict') == 'PASS')}` / NOT_TRIGGERED: `{sum(1 for c in all_cases if c.get('verdict') == 'NOT_TRIGGERED')}` / FAIL/ERROR: `{sum(1 for c in all_cases if c.get('verdict') in ('FAIL', 'ERROR'))}`）",
-        "",
-        "| 编号 | 上游 PR | 通道 | 判定 | 耗时 (ms) | 专用案例目录 |",
-        "|---|---|---|---|---|---|",
-    ]
-    for c in sorted(all_cases, key=lambda x: x["case_id"]):
-        cid = c["case_id"]
-        spec = BUG_SPECS[cid]
-        lines.append(
-            f"| **{cid}** | {spec['pr']} | `{c.get('lane')}` | **`{c.get('verdict')}`** | {c.get('wall_ms', 0)} | [{cid}/README.md]({cid}/README.md) |"
-        )
-    text = "\n".join(lines) + "\n"
-    (out_dir / "SUMMARY.md").write_text(text, encoding="utf-8")
+    (out_dir / "SUMMARY.md").write_text(_build_md(all_cases), encoding="utf-8")
     if cases_mirror_dir is not None:
         cases_mirror_dir.mkdir(parents=True, exist_ok=True)
-        (cases_mirror_dir / "SUMMARY.md").write_text(text, encoding="utf-8")
+        # Aggregate all persisted case result.json files in cases_mirror_dir so partial --case reruns keep all 16 rows
+        merged: dict[str, dict[str, Any]] = {}
+        for cid in BUG_SPECS:
+            rp = cases_mirror_dir / cid / "result.json"
+            if rp.is_file():
+                try:
+                    merged[cid] = json.loads(rp.read_text(encoding="utf-8"))
+                except Exception:
+                    pass
+        for c in all_cases:
+            merged[c["case_id"]] = c
+        (cases_mirror_dir / "SUMMARY.md").write_text(_build_md(list(merged.values())), encoding="utf-8")
 
 
 def main() -> int:

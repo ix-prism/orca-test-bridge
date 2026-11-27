@@ -690,3 +690,102 @@ def build_slotted_counterbore_block(
         }
 
     return FixtureCache(cache_dir).get_or_build("slotted_counterbore_block", "1.0", params, "stl", _make)
+
+
+def build_narrow_tube_with_step(
+    tube_x: float = 20.0,
+    tube_y: float = 30.0,
+    tube_h: float = 10.0,
+    wall_thickness: float = 1.186,
+    step_y: float = 8.0,
+    step_h: float = 5.0,
+    cache_dir: Path | None = None,
+) -> GeneratedFixture:
+    """
+    Exact PR #16174 geometry for V25-256: a hollow rectangular tube (`wall_thickness = 1.186 mm`)
+    joined to a lower solid step (`step_h = 5.0 mm`) so the step's top surface shares the same Z
+    layer with the rising narrow tube walls under Arachne + only_one_wall_top=1.
+    """
+    params = {
+        "tube_x": tube_x,
+        "tube_y": tube_y,
+        "tube_h": tube_h,
+        "wall_thickness": wall_thickness,
+        "step_y": step_y,
+        "step_h": step_h,
+    }
+
+    def _make(out_path: Path) -> dict[str, Any]:
+        outer = trimesh.creation.box(extents=[tube_x, tube_y, tube_h])
+        outer.apply_translation([0.0, 0.0, tube_h / 2.0])
+        inner = trimesh.creation.box(extents=[tube_x - 2.0 * wall_thickness, tube_y - 2.0 * wall_thickness, tube_h + 2.0])
+        inner.apply_translation([0.0, 0.0, tube_h / 2.0])
+        tube = trimesh.boolean.difference([outer, inner], engine="manifold")
+
+        step = trimesh.creation.box(extents=[tube_x, step_y, step_h])
+        step.apply_translation([0.0, -tube_y / 2.0 - step_y / 2.0 + 0.5, step_h / 2.0])
+        mesh = trimesh.boolean.union([tube, step], engine="manifold")
+        _seat_z_zero(mesh)
+
+        bmin, bmax = mesh.bounds
+        cx = float((bmin[0] + bmax[0]) / 2.0)
+        cy = float((bmin[1] + bmax[1]) / 2.0)
+        mesh.apply_translation([-cx, -cy, 0.0])
+        mesh.export(str(out_path))
+
+        tube_local_y_min = (-tube_y / 2.0) - cy
+        tube_local_y_max = (tube_y / 2.0) - cy
+        return {
+            "step_top_z": step_h,
+            "tube_height": tube_h,
+            "wall_thickness": wall_thickness,
+            "tube_local_y_range": [round(tube_local_y_min, 3), round(tube_local_y_max, 3)],
+            "top_z": tube_h,
+            "engine": "trimesh+manifold",
+        }
+
+    return FixtureCache(cache_dir).get_or_build("narrow_tube_with_step", "1.0", params, "stl", _make)
+
+
+def build_thin_counterbore_boss(
+    outer_radius: float = 6.20,
+    bore_radius: float = 5.00,
+    through_radius: float = 2.50,
+    height: float = 10.0,
+    bore_depth: float = 5.0,
+    cache_dir: Path | None = None,
+) -> GeneratedFixture:
+    """
+    Thin-walled circular counterbore boss (`wall_thickness = outer_radius - bore_radius ≈ 1.20 mm`)
+    for M-324 (PR #13018 / #12953, 2-wall sacrificial bridge swallowing outer wall ExPolygon) and
+    M-322 (PR #13052, partiallybridge anchor overshoot shredding boss walls).
+    """
+    params = {
+        "outer_radius": outer_radius,
+        "bore_radius": bore_radius,
+        "through_radius": through_radius,
+        "height": height,
+        "bore_depth": bore_depth,
+    }
+
+    def _make(out_path: Path) -> dict[str, Any]:
+        boss = trimesh.creation.cylinder(radius=outer_radius, height=height, sections=64)
+        boss.apply_translation([0.0, 0.0, height / 2.0])
+        c_thru = trimesh.creation.cylinder(radius=through_radius, height=height + 2.0, sections=64)
+        c_thru.apply_translation([0.0, 0.0, height / 2.0])
+        c_bore = trimesh.creation.cylinder(radius=bore_radius, height=bore_depth + 0.1, sections=64)
+        c_bore.apply_translation([0.0, 0.0, bore_depth / 2.0])
+        mesh = trimesh.boolean.difference([boss, c_thru, c_bore], engine="manifold")
+        _seat_z_zero(mesh)
+        mesh.export(str(out_path))
+        return {
+            "counterbore_bridge_z": round(bore_depth, 4),
+            "outer_radius": outer_radius,
+            "bore_radius": bore_radius,
+            "through_radius": through_radius,
+            "wall_thickness": round(outer_radius - bore_radius, 4),
+            "top_z": height,
+            "engine": "trimesh+manifold",
+        }
+
+    return FixtureCache(cache_dir).get_or_build("thin_counterbore_boss", "1.0", params, "stl", _make)

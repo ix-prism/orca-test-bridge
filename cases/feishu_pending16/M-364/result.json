@@ -1,11 +1,11 @@
 {
-  "single_nozzle_exit": 0,
-  "single_nozzle_diag_count": 21,
-  "single_nozzle_unexpanded": [],
-  "single_nozzle_stderr_tail": "uccess set to true\nStarting Sentry session and setting flags...\n[2026-11-27 09:49:47.555379] [0x0000d724] [trace]   Initializing StaticPrintConfigs\n[2026-11-27 09:49:47.690973] [0x0000d724] [error]   Slic3r::GUI::PartPlate::calc_exclude_triangles:Unable to create exclude triangles\n\n[2026-11-27 09:49:47.691611] [0x0000d724] [error]   Slic3r::GUI::PartPlate::calc_exclude_triangles:Unable to create exclude triangles\n\n[2026-11-27 09:49:48.062777] [0x0000d724] [error]   decode png file C:\\Users\\IXdex99\\AppData\\Local\\Temp/snapmaker_orca_model/Fri_Nov_27/09_49_47#37072#3/Metadata/plate_1.png failed\n\n",
-  "u1_multi_exit": 0,
-  "u1_multi_diag_count": 22,
-  "u1_multi_diag_sample": [
+  "bbl_append_tcr_exit": 4294967196,
+  "bbl_append_tcr_layer_z_error": true,
+  "bbl_append_tcr_stderr_tail": "Failed to generate G-code for invalid custom G-code.\n\nfilament_end_gcode Parsing error at line 1: Not a variable name\n; DIAG_LAYER_Z={layer_z}\n                ^\n\nPlease check the custom G-code or use the default custom G-code.\n",
+  "bbl_append_tcr_diag_count": 0,
+  "u1_append_tcr2_ctrl_exit": 0,
+  "u1_append_tcr2_ctrl_diag_count": 22,
+  "u1_append_tcr2_ctrl_sample": [
     {
       "line_no": 351,
       "layer_idx": 1,
@@ -28,73 +28,15 @@
       "raw": "; DIAG_LAYER_Z=0.65"
     }
   ],
-  "verdict": "PASS",
+  "verdict": "REPRODUCED",
   "case_id": "M-364",
   "lane": "desktop-cli",
   "ref": "Feishu M-364 (PR #14462)",
-  "wall_ms": 5255.5,
+  "wall_ms": 4819.5,
   "inputs": [
     "m364_two_cubes.3mf"
   ],
   "outputs": [
-    "m364_gui_preview.png",
-    "m364_gui_single_nozzle.gcode.3mf",
-    "m364_single_nozzle.gcode.3mf",
-    "m364_u1_multi_ctrl.gcode.3mf",
-    "m364_gui_single_nozzle.gcode.3mf",
-    "m364_gui_preview.png"
-  ],
-  "gui_crosscheck": {
-    "lane": "desktop-gui-bridge",
-    "slice_result_valid": true,
-    "has_wipe_tower": true,
-    "active_notifications": [
-      "",
-      "Slice ok.",
-      "Object name: multi_cube_grid_73e3e7324c68ffff_part1.stl\nSize: 16 x 16 x 4 mm\nVolume: 1024 mm³\nTriangles: 12\n"
-    ],
-    "diag_layer_z_count": 21,
-    "diag_layer_z_sample": [
-      {
-        "line_no": 425,
-        "layer_idx": 0,
-        "planned_z": null,
-        "value": "0.25",
-        "raw": "M117 DIAG_LAYER_Z=0.25"
-      },
-      {
-        "line_no": 2027,
-        "layer_idx": 0,
-        "planned_z": null,
-        "value": "0.45",
-        "raw": "M117 DIAG_LAYER_Z=0.45"
-      },
-      {
-        "line_no": 3274,
-        "layer_idx": 0,
-        "planned_z": null,
-        "value": "0.65",
-        "raw": "M117 DIAG_LAYER_Z=0.65"
-      },
-      {
-        "line_no": 4304,
-        "layer_idx": 0,
-        "planned_z": null,
-        "value": "0.85",
-        "raw": "M117 DIAG_LAYER_Z=0.85"
-      },
-      {
-        "line_no": 5125,
-        "layer_idx": 0,
-        "planned_z": null,
-        "value": "1.05",
-        "raw": "M117 DIAG_LAYER_Z=1.05"
-      }
-    ],
-    "unexpanded_count": 0,
-    "stale_or_wrong_z_count": 0,
-    "stale_or_wrong_z_sample": [],
-    "verdict": "PASS"
-  },
-  "cli_verdict": "PASS"
+    "m364_u1_multi_ctrl.gcode.3mf"
+  ]
 }

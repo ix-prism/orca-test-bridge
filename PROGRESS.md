@@ -96,10 +96,25 @@ flowchart TD
 
 ### 3. 飞书「02 待核实」全部 16 条算法 Bug 清零汇总（[cases/feishu_pending16/SUMMARY.md](cases/feishu_pending16/SUMMARY.md)）
 
-> 已为全部 16 条用例生成独立自包含目录 `cases/feishu_pending16/<BUG_ID>/`（均含 `README.md` 缺陷与复现说明、`result.json` 实测指标、`inputs/` 原始 `.stl`/`.3mf` 模型），总计 **9 条实锤 `REPRODUCED`、7 条 `PASS`、0 `ERROR`、0 `NOT_TRIGGERED`**：
-> - **实锤复现（9 条）**：`M-254`（缺 `Print::validate` 警告）、`M-288`（180% 冲刷间距 `0.20mm` 缝隙 vs 100% `0.00mm`）、`M-307`（固件回抽 `M73` 跳过 `P96..P99` 直接 `P95→P100`）、`M-309`（挡风盾 126 层出现 39 种异常层厚 vs 关独立支撑 79 层纯 `0.20mm`）、`M-328`（Organic 仅底板界面层缩减至 `360.68mm` vs `tree_slim` `2647.79mm`）、`M-348`（`support_air_filtration=0` 仍输出 `M106 P3 S178/S229`）、`V25-268`（Hilbert 内部桥接端点 `57.28%` 未锚定下层稀疏填充）、`V25-293`（未使用 2 号喷头 `0.16` 误触发红条报错）、`V25-300`（TPMS-FK `337` 折线 / `305` 断口 / `10` 边界近重合未缝合）。
-> - **当前实测通过（7 条）**：`M-284`（12 组合 PA 校准切片稳定）、`M-312`（1,234 条支撑 Z 误差 0）、`M-313`（床内 `erCustom` 圆弧无误报）、`M-322`（长槽/圆沉孔部分桥锚定正常）、`M-324`（2 圈墙 vs 4 圈墙沉孔牺牲层一致）、`M-364`（单喷头与 U1 多喷头 `{layer_z}` 均展开）、`V25-256`（独立窄墙顶层内墙保留）。
-> - **CLI vs GUI Bridge 交叉复核（3 条擦料塔/固件回抽边界用例，结果 100% 一致）**：`M-288`（GUI 实测 180% 同样复现 `0.100 mm` 段间缝隙 vs 100% `0.000 mm`）、`M-307`（GUI 实测同样跳过 `M73 P96..P99` 直接 `P95→P100`）、`M-364`（GUI 单喷头 21 处 `M117 DIAG_LAYER_Z=` 均准确展开 `0.25~4.05`，与 CLI 一致）。
+> 已为全部 16 条用例生成独立自包含目录 `cases/feishu_pending16/<BUG_ID>/`（均含 `README.md` 缺陷与复现说明、`result.json` 实测指标、`inputs/` 原始 `.stl`/`.3mf` 模型），经二次源码精准复测与 **CLI 未复现自动升维 GUI 规则** 执行后，总计 **14 条实锤 `REPRODUCED`（源码复核确认的 12 条代码缺口 12/12 全部实锤复现）、2 条 `PASS`（均完成 GUI 实机复核）、0 `ERROR`、0 `NOT_TRIGGERED`**：
+> - **实锤复现（14 条）**：
+>   - `M-254`（`precise_z_height=1` + `enable_prime_tower=1` 缺 `Print::validate` 警告）
+>   - `M-288`（180% 冲刷间距 CLI `0.200 mm` / GUI `0.100 mm` 段间缝隙 vs 100% `0.000 mm`）
+>   - `M-307`（CLI + GUI 固件回抽 `G10/G11` + 圆弧导致 `M73` 跳过 `P96..P99` 直接 `P95→P100`）
+>   - `M-309`（`independent_support_layer_height=1` + `skirt_type=perobject` + `0.16` 顶距导致挡风盾 126 层出现 39 种异常层厚 vs 关独立支撑 79 层纯 `0.20 mm`）
+>   - `M-313`（GUI 4 路对照：关闭 GPU 加速走旧 CPU `load_toolpaths` 时 `erCustom` `G2` 越界圆弧误触发 `toolpath_outside=true` 与越界红条报错，而同配置 `erCustom` `G1` 直线及 GPU `load_toolpaths_gpu` 均为 `false`）
+>   - `M-322`（`partiallybridge` 在 2 圈墙薄壁沉孔柱 `Z=5.20` 外墙被啃断 `37.56→21.65 mm`、内墙清零 `35.09→0.00 mm`，且标准圆形沉孔出现 `r=-3.311 mm` 浮空桥接端点）
+>   - `M-324`（`sacrificiallayer` 在 2 圈墙薄壁沉孔柱 `Z=5.20` 吞掉整个外轮廓，外墙与内墙均清零 `0 moves / 0.00 mm`，对照组 `none` 为 `65/65 moves`）
+>   - `M-328`（Organic 树支撑仅底板界面层缩减至 `360.68 mm` vs 关仅底板 `1071.42 mm` / `tree_slim` `2647.79 mm`）
+>   - `M-348`（`support_air_filtration=0` 仍输出 `M106 P3 S178/S229`）
+>   - `M-364`（`printer_model="Bambu Lab X1 Carbon"` 命中 `append_tcr` `GCode.cpp:570`，展开 `filament_end_gcode` 报 `Not a variable name: {layer_z}` 切片失败；Snapmaker U1 走 `append_tcr2` 22/22 正常展开）
+>   - `V25-256`（按上游 #16174 构造壁厚 `1.186 mm` 空心方管+台阶，Arachne `only_one_wall_top=1` 在台阶顶层 `Z=5.00` 将方管内墙由 `75.00 mm` 暴跌至 `0.32 mm`，保留率仅 `0.43%`）
+>   - `V25-268`（Hilbert 内部桥接端点 `57.28%` 未锚定下层稀疏填充，中位距离 `0.78 mm` vs `grid` `0.41 mm`）
+>   - `V25-293`（GUI 未使用 2 号喷头 `max_layer_height=0.16` 误触发擦料塔红条报错）
+>   - `V25-300`（TPMS-FK `337` 折线 / `305` 断口 / `10` 边界近重合端点未缝合 vs `gyroid` `108/0`）
+> - **实机确认通过（2 条，均经 GUI Bridge 实机复核，与源码复核结论一致）**：
+>   - `M-284`（GUI 12 组合 PA 校准图案生成与切片稳定；源码确认 `calib.cpp:801` + `GCodeWriter.cpp:44` 已覆盖主风险）
+>   - `M-312`（CLI `1,234/1,234` + `--escalate-gui-on-no-repro` 自动升维 GUI Bridge `1,234/1,234` 支撑层 Z 误差均为 `0`；源码确认普通路径已传递 `force_z`）
 
 ---
 
