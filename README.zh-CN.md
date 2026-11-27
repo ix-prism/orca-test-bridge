@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-面向 **Snapmaker Orca**（`E:\snaporca\gitlab-orca\OrcaSlicer`）的独立仓外（out-of-tree）切片算法与 GUI 自动化测试中间件、无头 CLI 切片调度器、G-code 语义分析器、参数化模型工厂及三层自动化验证工具集。
+面向 **Snapmaker Orca**（`~/snaporca/gitlab-orca/OrcaSlicer`）的独立仓外（out-of-tree）切片算法与 GUI 自动化测试中间件、无头 CLI 切片调度器、G-code 语义分析器、参数化模型工厂及三层自动化验证工具集。
 
 ## 三层测试架构
 
@@ -25,17 +25,17 @@
 
 ```powershell
 # 干跑验证钩子兼容性（无需编译器，不修改主仓库）：
-python patches\apply_hooks.py E:\snaporca\gitlab-orca\OrcaSlicer --check
+python patches/apply_hooks.py ~/snaporca/gitlab-orca/OrcaSlicer --check
 
 # 完整编译带测试中间件的插桩包（需 VS2022 + CMake + OrcaSlicer_dep）：
 .\scripts\build_test_pack.ps1 `
-  -OrcaRepo "E:\snaporca\gitlab-orca\OrcaSlicer" `
+  -OrcaRepo "~/snaporca/gitlab-orca/OrcaSlicer" `
   -Ref "HEAD" `
-  -DepsDir "E:\snaporca\gitlab-orca\OrcaSlicer\gitlab_vendor\gitlab_deps\build\OrcaSlicer_dep" `
+  -DepsDir "~/snaporca/gitlab-orca/OrcaSlicer/gitlab_vendor/gitlab_deps/build/OrcaSlicer_dep" `
   -BuildType "Release"
 
 # 修改 BridgeServer.cpp 后的快速增量 DLL 部署（约 45 秒）：
-.\scripts\build_test_pack.ps1 -OrcaRepo "E:\snaporca\gitlab-orca\OrcaSlicer" -Ref "HEAD" -BuildType "Release" -FastDllOnly
+.\scripts\build_test_pack.ps1 -OrcaRepo "~/snaporca/gitlab-orca/OrcaSlicer" -Ref "HEAD" -BuildType "Release" -FastDllOnly
 ```
 
 ### 2. 安装 Python 依赖
@@ -94,4 +94,4 @@ python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<
     - [飞书与 Git 需求提取清单](.agents/skills/orca-bug-testing/references/intake_feishu_and_git.md)
     - [参数化模型工厂、四层配置工厂与三层验证](.agents/skills/orca-bug-testing/references/model_and_config_factory.md)
     - [CLI / 29 项 RPC 模板与 G-code 语义断言参考](.agents/skills/orca-bug-testing/references/rpc_and_assertions.md)
-  - 父工作区 `E:\snaporca` 通过目录联接 `E:\snaporca\.agents\skills\orca-bug-testing` 直接共享该 Skill。
+  - 父工作区 `~/snaporca` 通过目录联接 `~/snaporca/.agents/skills/orca-bug-testing` 直接共享该 Skill。

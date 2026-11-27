@@ -1,8 +1,8 @@
 # Snapmaker Orca 自动化测试与修复平台 — 当前项目进度报告
 
 > **更新日期**：2026-11-27  
-> **独立工程仓库**：`E:\snaporca\orca-test-bridge`（当前主分支基线：`009ef05`）  
-> **实机验证版本**：`Snapmaker Orca @ bd7057ce76`（主仓库 `E:\snaporca\gitlab-orca\OrcaSlicer` 保持零修改）  
+> **独立工程仓库**：`~/snaporca/orca-test-bridge`（当前主分支基线：`009ef05`）  
+> **实机验证版本**：`Snapmaker Orca @ bd7057ce76`（主仓库 `~/snaporca/gitlab-orca/OrcaSlicer` 保持零修改）  
 > **建议驱动模型**：Claude Opus 5.5 / Gemini Neon / GPT Astra 等 SOTA 模型  
 
 ---
@@ -65,13 +65,13 @@ flowchart TD
 - **11 类参数化模型工厂（`python/model_factory/`）**：`build_box`、`build_multi_cube_grid`、`build_overhang_cantilever`、`build_bridge_span`、`build_stepped_thin_wall`、`build_cylinder_arc`、`build_dirty_mesh`、`build_sub_layer_sheet`、`build_counterbore_block`、`build_stepped_overhang_pedestal`、`build_colored_obj_cube` + 原生 `.3mf` 装配器 `assembly_3mf.py`（带 SHA-256 缓存及水密/贴底预检）。
 - **4 层配置工厂（`python/config_factory/`）**：统一 `CaseOverrides`（机器 / 工艺 / 多槽位耗材 / 单物体），支持 UTF-8 BOM 与递归 `inherits` 展开，以及 `.gcode.3mf` 生效配置回读。
 - **G-code 语义分析器（`python/gcode_analyzer/`）**：支持 `G0/G1/G2/G3`、相对/绝对坐标与挤出、角色统计、裙边层高、支撑 Z 一致性、熨烫风扇、螺旋花瓶连续性、围巾接缝流量调制、擦料塔越界、诊断宏提取与无时间戳确定性指纹。
-- **Agent 规范与双语文档**：`AGENTS.md`、`README.md`、`README.zh-CN.md`、`.agents/skills/orca-bug-testing/`（已通过目录联接共享至父工作区 `E:\snaporca\.agents\skills\orca-bug-testing`）。
+- **Agent 规范与双语文档**：`AGENTS.md`、`README.md`、`README.zh-CN.md`、`.agents/skills/orca-bug-testing/`（已通过目录联接共享至父工作区 `~/snaporca/.agents/skills/orca-bug-testing`）。
 
 ---
 
 ## 四、实机验证成绩单（24 项用例，0 ERROR）
 
-> 证据归档：E5 `D:\develop\snaporca\incoming\zero_uia_full_22\zero_uia_report.json` 与 `live_suite\live_report.json`
+> 证据归档：远程测试机 `~/snaporca/incoming/zero_uia_full_22/zero_uia_report.json` 与 `~/snaporca/incoming/live_suite/live_report.json`
 
 ### 1. 已实锤复现的 7 个真实缺陷（`REPRODUCED`）
 

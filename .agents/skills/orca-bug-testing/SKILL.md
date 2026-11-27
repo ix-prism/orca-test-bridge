@@ -64,7 +64,7 @@ Pick the **lowest-cost channel that faithfully executes the target code path**:
 
 Read [Model Factory, 4-Layer Config Factory & Visual Fallback](./references/model_and_config_factory.md) for parametric recipes, `CaseOverrides`, and visual evidence helpers.
 
-1. **Reuse before creating**: Check existing fixtures first (e.g., `E:\测试报告\切片算法回归资料_2026-11-25\复现证据\`) or cached fixtures in `.work/fixture_cache/`.
+1. **Reuse before creating**: Check existing project/archived regression fixtures first or cached fixtures in `~/snaporca/orca-test-bridge/.work/fixture_cache/`.
 2. **Synthesize parametric geometry via `model_factory`**: Use `python/model_factory/` (`build_box`, `build_multi_cube_grid`, `build_overhang_cantilever`, `build_bridge_span`, `build_stepped_thin_wall`, `build_cylinder_arc`, `build_dirty_mesh`) so every fixture is SHA-256 cached, `Z_min == 0` / watertight validated, and exports exact feature coordinates in `metadata`.
 3. **Apply isolated 4-layer config overrides via `config_factory`**:
    - Never edit shared `resources/` in place.
@@ -79,17 +79,17 @@ Read [Model Factory, 4-Layer Config Factory & Visual Fallback](./references/mode
 - **For `desktop-gui-bridge`**:
   1. Check hook compatibility first:
      ```powershell
-     python E:\snaporca\orca-test-bridge\patches\apply_hooks.py E:\snaporca\gitlab-orca\OrcaSlicer --check
+     python ~/snaporca/orca-test-bridge/patches/apply_hooks.py ~/snaporca/gitlab-orca/OrcaSlicer --check
      ```
   2. Build an instrumented package for the target ref (baseline or candidate) without touching the primary repo:
      ```powershell
-     powershell -NoProfile -ExecutionPolicy Bypass -File E:\snaporca\orca-test-bridge\scripts\build_test_pack.ps1 `
-       -OrcaRepo E:\snaporca\gitlab-orca\OrcaSlicer `
+     powershell -NoProfile -ExecutionPolicy Bypass -File ~/snaporca/orca-test-bridge/scripts/build_test_pack.ps1 `
+       -OrcaRepo ~/snaporca/gitlab-orca/OrcaSlicer `
        -Ref <commit-or-branch> `
        -DepsDir <path-to-OrcaSlicer_dep> `
        -BuildType RelWithDebInfo
      ```
-  3. Verify `git -C E:\snaporca\gitlab-orca\OrcaSlicer status -s` is empty.
+  3. Verify `git -C ~/snaporca/gitlab-orca/OrcaSlicer status -s` is empty.
 
 ---
 

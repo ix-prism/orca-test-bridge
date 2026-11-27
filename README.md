@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Standalone out-of-tree test automation middleware, headless CLI slicer harness, G-code semantic analyzer, parametric CAD/mesh factory, and 3-layer QA verification toolkit for **Snapmaker Orca** (`E:\snaporca\gitlab-orca\OrcaSlicer`).
+Standalone out-of-tree test automation middleware, headless CLI slicer harness, G-code semantic analyzer, parametric CAD/mesh factory, and 3-layer QA verification toolkit for **Snapmaker Orca** (`~/snaporca/gitlab-orca/OrcaSlicer`).
 
 ## 3-Layer Testing Architecture
 
@@ -25,17 +25,17 @@ Standalone out-of-tree test automation middleware, headless CLI slicer harness, 
 
 ```powershell
 # Verify hook anchors without touching gitlab-orca:
-python patches\apply_hooks.py E:\snaporca\gitlab-orca\OrcaSlicer --check
+python patches/apply_hooks.py ~/snaporca/gitlab-orca/OrcaSlicer --check
 
 # Full out-of-tree worktree inject & build:
 .\scripts\build_test_pack.ps1 `
-  -OrcaRepo "E:\snaporca\gitlab-orca\OrcaSlicer" `
+  -OrcaRepo "~/snaporca/gitlab-orca/OrcaSlicer" `
   -Ref "HEAD" `
-  -DepsDir "E:\snaporca\gitlab-orca\OrcaSlicer\gitlab_vendor\gitlab_deps\build\OrcaSlicer_dep" `
+  -DepsDir "~/snaporca/gitlab-orca/OrcaSlicer/gitlab_vendor/gitlab_deps/build/OrcaSlicer_dep" `
   -BuildType "Release"
 
 # Fast incremental DLL-only redeploy (~45s) after editing BridgeServer.cpp:
-.\scripts\build_test_pack.ps1 -OrcaRepo "E:\snaporca\gitlab-orca\OrcaSlicer" -Ref "HEAD" -BuildType "Release" -FastDllOnly
+.\scripts\build_test_pack.ps1 -OrcaRepo "~/snaporca/gitlab-orca/OrcaSlicer" -Ref "HEAD" -BuildType "Release" -FastDllOnly
 ```
 
 ### 2. Install Python dependencies
@@ -88,4 +88,4 @@ python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<
 
 - Project rules (always-on): [AGENTS.md](AGENTS.md)
 - End-to-end Feishu / Git Issue / PR testing runbook skill: [.agents/skills/orca-bug-testing/SKILL.md](.agents/skills/orca-bug-testing/SKILL.md)
-  - Shared in parent workspace via junction `E:\snaporca\.agents\skills\orca-bug-testing`.
+  - Shared in parent workspace via junction `~/snaporca/.agents/skills/orca-bug-testing`.

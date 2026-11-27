@@ -1,6 +1,6 @@
 # Agent Guidelines — `orca-test-bridge`
 
-This repository is the standalone test-automation middleware and QA runner for **Snapmaker Orca** (`E:\snaporca\gitlab-orca\OrcaSlicer`).
+This repository is the standalone test-automation middleware and QA runner for **Snapmaker Orca** (`~/snaporca/gitlab-orca/OrcaSlicer`).
 
 For end-to-end bug reproduction and regression workflows (from **Feishu cases/bugs** or **GitHub/GitLab Issues & PRs**), activate and follow the workspace skill:
 - [orca-bug-testing SKILL.md](.agents/skills/orca-bug-testing/SKILL.md)
@@ -10,7 +10,7 @@ For end-to-end bug reproduction and regression workflows (from **Feishu cases/bu
 ## Non-Negotiable Rules
 
 1. **Never dirty the main OrcaSlicer repository.**
-   - Treat `E:\snaporca\gitlab-orca\OrcaSlicer` as **read-only** during testing.
+   - Treat `~/snaporca/gitlab-orca/OrcaSlicer` as **read-only** during testing.
    - Always build instrumented test binaries through `scripts/build_test_pack.ps1`, which creates a disposable `git worktree`, injects `#ifdef ORCA_TEST_BRIDGE` anchors via `patches/apply_hooks.py`, and injects `cpp/orca_test_bridge` via CMake (`-DCMAKE_PROJECT_Snapmaker_Orca_INCLUDE=...`). Use `-FastDllOnly` for ~45s incremental `Snapmaker_Orca.dll` rebuilds during bridge iteration.
 2. **Follow the 3-Layer Test Architecture (do not abuse UIA for slicing algorithms).**
    - **Layer 1 — Zero-UIA Algorithm & Semantic Lane (`desktop-cli` + `desktop-gui-bridge`, ~90%+ of cases)**:
@@ -34,14 +34,14 @@ For end-to-end bug reproduction and regression workflows (from **Feishu cases/bu
 
 ```powershell
 # 1. Verify minimal hook anchors against gitlab-orca without modifying any files
-python patches\apply_hooks.py E:\snaporca\gitlab-orca\OrcaSlicer --check
+python patches/apply_hooks.py ~/snaporca/gitlab-orca/OrcaSlicer --check
 
 # 2. Prepare an isolated patched worktree (no compiler needed)
-.\scripts\build_test_pack.ps1 -OrcaRepo E:\snaporca\gitlab-orca\OrcaSlicer -Ref HEAD -PrepareOnly
+.\scripts\build_test_pack.ps1 -OrcaRepo ~/snaporca/gitlab-orca/OrcaSlicer -Ref HEAD -PrepareOnly
 
 # 3. Full inject & build OR ~45s fast DLL incremental rebuild
-.\scripts\build_test_pack.ps1 -OrcaRepo E:\snaporca\gitlab-orca\OrcaSlicer -Ref HEAD -BuildType Release
-.\scripts\build_test_pack.ps1 -OrcaRepo E:\snaporca\gitlab-orca\OrcaSlicer -Ref HEAD -BuildType Release -FastDllOnly
+.\scripts\build_test_pack.ps1 -OrcaRepo ~/snaporca/gitlab-orca/OrcaSlicer -Ref HEAD -BuildType Release
+.\scripts\build_test_pack.ps1 -OrcaRepo ~/snaporca/gitlab-orca/OrcaSlicer -Ref HEAD -BuildType Release -FastDllOnly
 
 # 4. Install Python modeling, visual & G-code verification dependencies
 pip install -r requirements.txt

@@ -23,14 +23,14 @@ Feishu inputs may arrive as exported `.xlsx` / `.csv` (e.g., `01_切片算法Bug
 
 ## Path B: Intake from GitHub / GitLab Issue or PR
 
-When given a GitHub/GitLab Issue URL, PR number, or commit SHA (either in `OrcaSlicer/OrcaSlicer` upstream or `E:\snaporca\gitlab-orca\OrcaSlicer`):
+When given a GitHub/GitLab Issue URL, PR number, or commit SHA (either in `OrcaSlicer/OrcaSlicer` upstream or `~/snaporca/gitlab-orca/OrcaSlicer`):
 
 ### 1. Inspect the Diff First (Ground Truth)
-Run local `git` inspection against the repo (`E:\snaporca\gitlab-orca\OrcaSlicer` or upstream clone) to verify:
+Run local `git` inspection against the repo (`~/snaporca/gitlab-orca/OrcaSlicer` or upstream clone) to verify:
 ```powershell
 # Inspect changed files and patch of a commit or PR merge commit
-git -C E:\snaporca\gitlab-orca\OrcaSlicer show --stat <sha>
-git -C E:\snaporca\gitlab-orca\OrcaSlicer show <sha> -- src/
+git -C ~/snaporca/gitlab-orca/OrcaSlicer show --stat <sha>
+git -C ~/snaporca/gitlab-orca/OrcaSlicer show <sha> -- src/
 ```
 
 Classify changed files immediately:
@@ -44,7 +44,7 @@ Classify changed files immediately:
 
 ### 2. Determine Whether the Fix Already Exists on the Target Branch
 Before testing, check if the PR/commit is already merged or partially ported on the target Snapmaker branch (`main`, `feat_competitor_catchup_v1`, `build_slicing_algorithm`, etc.):
-- Search for the changed function/symbols in `E:\snaporca\gitlab-orca\OrcaSlicer\src/`.
+- Search for the changed function/symbols in `~/snaporca/gitlab-orca/OrcaSlicer/src/`.
 - Never rely solely on commit titles (Snapmaker branches may cherry-pick or re-implement fixes differently).
 
 ### 3. Design the Minimal Control + Experimental Pair
