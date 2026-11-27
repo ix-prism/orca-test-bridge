@@ -1,0 +1,118 @@
+# Snapmaker Orca 自动化测试与修复平台 — 当前项目进度报告
+
+> **更新日期**：2026-11-27  
+> **独立工程仓库**：`E:\snaporca\orca-test-bridge`（当前主分支基线：`009ef05`）  
+> **实机验证版本**：`Snapmaker Orca @ bd7057ce76`（主仓库 `E:\snaporca\gitlab-orca\OrcaSlicer` 保持零修改）  
+> **建议驱动模型**：Claude Opus 5.5 / Gemini Neon / GPT Astra 等 SOTA 模型  
+
+---
+
+## 一、环境适配进度
+
+| 目标平台 | 当前状态 | 现状说明 | 后续适配项 |
+|---|---|---|---|
+| **Windows 11** | ✅ **已完成** | 隔离 worktree 注入编译（支持 `-FastDllOnly` ~45s 增量重编）、SSH → Session 1 交互桌面执行器、24 项实机用例全量验证通过 | 随版本迭代维护钩子锚点即可 |
+| **macOS 26** | ⬜ **未开始** | C++ 中间件 `BridgeServer.cpp` 主体为跨平台 C++/wxWidgets（仅 `/process/metrics` 含 `#ifdef _WIN32`） | 补齐 `build_test_pack.sh`、`.app` 注入打包、macOS `AXUIElement`/截图/事件驱动与实机验证 |
+| **macOS 27** | ⬜ **未开始** | 同上 | 同 macOS 26 适配链路并验证系统权限（辅助功能/录屏） |
+| **Ubuntu 26.04 LTS** | ⬜ **未开始** | 同上 | 补齐 Linux `build_test_pack.sh`、Xvfb/Wayland 虚拟显示、AT-SPI/截图驱动与实机验证 |
+
+---
+
+## 二、分期目标进度总览
+
+### 第一期目标
+
+| 编号 | 目标项 | 状态 | 进度摘要 | 已交付组件 | 待补齐缺口 |
+|---|---|---|---|---|---|
+| **1.1** | **切片算法复现**<br>（中间件 UI 转 CLI/RPC、零 UIA、自动生成测试模型） | ✅ **已完成** | **100% 跑通并实机验证**；24 项实机用例全部无报错完成，实锤复现 7 个真实缺陷 | • 29 个进程内零 UIA RPC + 通用弹窗守护<br>• 无头 `OrcaCliRunner`（解决 Session 0 缩略图崩溃）<br>• 11 类参数化模型工厂 + 原生 `.3mf` 装配器<br>• 4 层配置工厂（BOM/继承链展平）<br>• 纯 Python G-code 语义分析器 | 按业务持续扩充新模型配方与新 Issue/PR 用例即可 |
+| **1.2** | **切片算法自动修复**<br>（结合 gcode/3mf + 源码定位根因、修复、重编、回归） | 🟡 **底座就绪** | 已具备隔离 worktree 构建、增量重编、G-code/3MF 证据抽取与 A/B 对比规范；**尚未串联成自动化修复闭环** | • `scripts/build_test_pack.ps1`（支持 `-FastDllOnly`）<br>• `gcode_analyzer` 量化证据输出<br>• `orca-bug-testing` A/B 门禁规范 | 缺端到端自动修复编排（复现报告 → `src/libslic3r` 根因定位 → 自动补丁 → 增量编译 → 原用例转 PASS + 全量回归 0 回退 → PR/Patch 报告） |
+| **1.3** | **平台 / UI Bug 复现**<br>（UIA / Computer Use 截图二次确认） | 🟡 **框架已通** | 三层执行与抓屏/真实点击链路已在 Windows 11 跑通；**需扩充真实 UI 缺陷用例并接入 VLM 语义复核** | • `UserModeUIDriver`（`uia_driver.py`：Windows UIA 探测 + `/ui/tree` 坐标 + OS `SendInput` 点击）<br>• `PrintWindow` 抓屏 + `Pillow`/`numpy` 整窗与控件裁剪校验<br>• `desktop_helper.py` 键鼠兜底<br>• 实测通过 `USER-MODE-UI-VISUAL`、`V25-293`、`MODAL-TRANSFER-DISCARD` | 1. 缺真实平台/UI 已知缺陷回归库（DPI 缩放错位、主题渲染异常、按钮失灵/遮挡等）<br>2. 缺自动化的**视觉大模型（VLM）截图语义二次确认节点**（当前为像素非空白/方差校验 + 截图留证） |
+| **1.4** | **UI Bug 自动化修复**<br>（源码定位修复 + 重编 + 回归） | ⬜ **未开始** | 依赖 1.2 的源码修复闭环与 1.3 的 UI 视觉断言闭环 | — | 在 1.2 + 1.3 收口后，构建 `src/slic3r/GUI` 修复与视觉回归验证闭环 |
+
+### 第二期目标
+
+| 目标项 | 状态 | 进度摘要 | 已交付底座 | 待补齐缺口 |
+|---|---|---|---|---|
+| **基于现有测试用例自动生成模型 + 综合中间件 / UIA / Computer Use 端到端自动执行** | 🟡 **执行层就绪** | 下层“三层执行引擎 + 参数化模型工厂 + 4 层配置工厂”已打通；**缺上游用例自动解析与批量调度层** | • 三层执行底座（29 RPC + CLI Runner + UIA 驱动 + 视觉/Computer Use 兜底）<br>• 11 类参数化几何配方与 SHA-256 缓存<br>• 飞书/Git 用例提取规范（`intake_feishu_and_git.md`） | 1. **飞书/文档用例自动解析器**（多维表格/Docx/CSV → 结构化 Test Spec）<br>2. **自动模型与脚本生成器**（Spec → 匹配或动态生成模型 + 4 层配置 + 三层动作编排）<br>3. **批量调度与报告回写**（失败自动截图 + VLM 复核 + 汇总看板） |
+
+---
+
+## 三、已落地的三层测试架构与核心能力
+
+```mermaid
+flowchart TD
+    A["输入：飞书用例 / GitHub Issue / PR"] --> B{"执行层路由"}
+    B -->|"Layer 1A：纯 libslic3r 算法 (~90%)"| C["desktop-cli (OrcaCliRunner)\n隔离 datadir · 嵌入式 PNG 缩略图 · 2-5s/例"]
+    B -->|"Layer 1B：GUI 会话 / 参数 / OBJ / 校准 / 弹窗"| D["desktop-gui-bridge (29 进程内 RPC)\n零 UIA · wx 主线程 CallAfter · 250ms 弹窗守护"]
+    B -->|"Layer 2：防 UI 控件失灵"| E["UserModeUIDriver (uia_driver.py)\nWindows UIA 探测 + /ui/tree 坐标 + OS SendInput"]
+    B -->|"Layer 3：渲染确认与异常兜底"| F["PrintWindow + Pillow/numpy 视觉健康校验\ndesktop_helper.py Computer-Use 兜底"]
+    C --> G["统一验证门禁：生效配置回读 + 触发证明 + G-code/内存/日志语义断言"]
+    D --> G
+    E --> G
+    F --> G
+```
+
+### 核心模块清单
+
+- **零侵入注入构建**：`cmake/inject.cmake` + `patches/apply_hooks.py`（约 40 行 `#ifdef ORCA_TEST_BRIDGE` 锚点）+ `scripts/build_test_pack.ps1`（隔离 `git worktree` + `-FastDllOnly` 45s 快速部署）。
+- **29 个零 UIA RPC 接口（`cpp/src/BridgeServer.cpp`）**：
+  - 生命周期与遥测：`/health`、`/process/metrics`、`/logs`、`/logs/level`、`/notifications`
+  - 项目与多色 OBJ：`/project/new`、`/project/load`、`/project/load_obj_colored`（CIELAB 自动匹配，绕过弹窗）、`/project/export_3mf`
+  - 对象与修改器：`/objects`、`/object/delete`、`/object/set_extruder`、`/object/set_config`、`/object/set_transform`、`/object/add_instance`、`/object/add_primitive_volume`、`/object/set_volume_config`、`/object/set_layer_range`
+  - 配置/预设/颜色：`/config/get`（`scope="full"`）、`/config/set`、`/presets/list`、`/presets/select`、`/presets/reset_dirty`、`/filaments/set_count`、`/filaments/set_colors`、`/filaments/color_match`
+  - 打印板/自定义 G-code/切片/校准/视角：`/plates`、`/plate/add`、`/plate/delete`、`/plate/select`、`/plate/arrange`、`/plate/set_config`、`/plate/custom_gcode`、`/slice/start`、`/slice/wait`、`/plate/state`、`/calib/pa`、`/calib/run`、`/camera`、`/camera/set`、`/view/select`
+  - 通用 wx 控件与弹窗守护：`/ui/tree`、`/ui/click`、`/ui/set_value`、`/ui/modals`、`/ui/dismiss_modal`、`/ui/auto_modal`（自动处理螺旋模式确认、参数迁移 `Transfer or discard changes` / `Unsaved Changes` 等弹窗）
+- **11 类参数化模型工厂（`python/model_factory/`）**：`build_box`、`build_multi_cube_grid`、`build_overhang_cantilever`、`build_bridge_span`、`build_stepped_thin_wall`、`build_cylinder_arc`、`build_dirty_mesh`、`build_sub_layer_sheet`、`build_counterbore_block`、`build_stepped_overhang_pedestal`、`build_colored_obj_cube` + 原生 `.3mf` 装配器 `assembly_3mf.py`（带 SHA-256 缓存及水密/贴底预检）。
+- **4 层配置工厂（`python/config_factory/`）**：统一 `CaseOverrides`（机器 / 工艺 / 多槽位耗材 / 单物体），支持 UTF-8 BOM 与递归 `inherits` 展开，以及 `.gcode.3mf` 生效配置回读。
+- **G-code 语义分析器（`python/gcode_analyzer/`）**：支持 `G0/G1/G2/G3`、相对/绝对坐标与挤出、角色统计、裙边层高、支撑 Z 一致性、熨烫风扇、螺旋花瓶连续性、围巾接缝流量调制、擦料塔越界、诊断宏提取与无时间戳确定性指纹。
+- **Agent 规范与双语文档**：`AGENTS.md`、`README.md`、`README.zh-CN.md`、`.agents/skills/orca-bug-testing/`（已通过目录联接共享至父工作区 `E:\snaporca\.agents\skills\orca-bug-testing`）。
+
+---
+
+## 四、实机验证成绩单（24 项用例，0 ERROR）
+
+> 证据归档：E5 `D:\develop\snaporca\incoming\zero_uia_full_22\zero_uia_report.json` 与 `live_suite\live_report.json`
+
+### 1. 已实锤复现的 7 个真实缺陷（`REPRODUCED`）
+
+| 缺陷 ID | 通道 | 复现结论与量化证据 |
+|---|---|---|
+| **`V25-297`** | `desktop-cli` | `0.002mm` 亚层薄片 + `raft_layers=2` + `precise_z_height=1` 触发 **`0xC0000005`（3221225477）访问冲突崩溃**（2mm 对照组正常退出 0） |
+| **`V25-254`** (PR #15311) | `desktop-cli` | 闪电填充 + 树状支撑同参连续切片 3 次产生 3 个不同语义指纹（`138dd0a60a84d65f` / `d899a31122a5f6e7` / `ceba0d2cd3c77ac1`），非确定性复现 |
+| **`M-347`** (PR #13895) | `desktop-cli` | 双挤出机实际换料 `20` 次，结束 G-code 宏 `; TOTAL_TOOLCHANGES=0` |
+| **`V25-260`** (PR #16295) | `desktop-gui-bridge` | 自适应立方体 60% 修改器密度外泄至整个 10% 模型（修改器区 `7519.85mm` vs 外部 `6930.71mm`，比值 `1.09`） |
+| **`V25-284`** | `desktop-gui-bridge` | 同会话 1→2 换挤出机后产生 `30` 次换料，但 `has_wipe_tower=False`（擦料塔缓存失效） |
+| **`M-363`** (PR #14447) | `desktop-gui-bridge` | 压力提前多组合校准复现 `Flow::spacing() produced negative spacing` |
+| **`V25-293`** | `desktop-gui-bridge` | 未使用的 2 号挤出机 `max_layer_height=0.16` 误触发红条报错，而在用的 3 号挤出机无误报 |
+
+### 2. 已通过验证的 17 项回归与平台能力用例（`PASS`）
+
+- **CLI 回归（9 项）**：`M-251`（顶面密度 0% 有限终止）、`M-309`（防风裙与独立支撑层高，88 层 0 漂移）、`M-312`（1,234 条支撑 Z 误差 0）、`M-307`（固件回抽 + 469 条 G2/G3 圆弧）、`M-291`（1,231 条熨烫路径）、`V25-256`（Arachne 单顶壁）、`GH-14331_M-350`（1,087 条围巾斜坡 + 54 条沉头孔桥接）、`M-322_M-324`（粗桥接挤出 33.97 vs 21.94）、`M-296`（31,122 条树状支撑 Z 误差 0）。
+- **GUI / 多色 OBJ / 弹窗守护 / UIA / 视觉（8 项）**：`ZERO-UIA-CONTROLS`、`OBJ-COLOR-MATCH`（4 色 OBJ 零弹窗 CIELAB 匹配 `delta_e ≤ 0.32`，70,351 条路径）、`V25-278`（复制实例 `by_object` 对称 302 条裙边）、`V25-251`（多物体单盘螺旋花瓶 11,636 次连续 Z 上升 + 自动点击 `Yes`）、`V25-253`（4 轮重切内存增量 `+41.2 MB` 无泄漏）、`CALIB-FLOWRATE`（9 块校准模型 48,247 条路径）、`USER-MODE-UI-VISUAL`（Layer 2 真实 `SendInput` 点击 `Preview` 切态 + Layer 3 整窗/控件视觉非空白）、`MODAL-TRANSFER-DISCARD`（触发参数迁移弹窗并精准点击 `Discard`）。
+
+---
+
+## 五、Git 里程碑提交记录
+
+| Commit | 内容 |
+|---|---|
+| `f139a48` | 初始化 `orca-test-bridge` 中间件、模型/配置工厂、实机测试与 `orca-bug-testing` Skill |
+| `fa81f28` | 新增中文 `README.zh-CN.md` 及双向语言切换 |
+| `a023e63` | 扩展至 27 个零 UIA RPC、`gcode_analyzer`、`OrcaCliRunner`、3MF/OBJ 工厂及用户态 UI/视觉驱动 |
+| `4870b56` | 新增通用模态弹窗守护、无头 CLI 3MF 缩略图修复、`-FastDllOnly` 增量构建与 22 项三层回归套件 |
+| `009ef05` | 更新三层架构、29 项 RPC、弹窗守护及全套双语 README / Skill 文档 |
+
+---
+
+## 六、下一阶段行动计划（建议优先级）
+
+1. **P0 — 打通第一期·2（切片算法自动修复闭环）**
+   - 选取已实锤复现的 2~3 个缺陷（建议 `M-347`、`V25-297`、`V25-284`），在独立 worktree 中跑通 **“失败证据 → 源码定位 → 自动打补丁 → 增量重编 → 原用例转 PASS + 24 项全量回归 0 回退 → 输出 Patch 报告”**，并沉淀为 `orca-bug-fixing` Skill。
+2. **P1 — 深化第一期·3（平台/UI Bug 复现 + VLM 视觉二次确认）**
+   - 在 `uia_driver.py` 上增加结构化视觉复核接口（截图 + 预期 UI 断言 → VLM 判定）；
+   - 补充 3~5 个真实平台/UI 已知缺陷用例（DPI/布局错位、主题显示、按钮响应、渲染状态）。
+3. **P1 — 跨平台适配（macOS 26/27 & Ubuntu 26.04 LTS）**
+   - 抽象 `BridgeServer.cpp` 进程内存采集与 `desktop_helper.py` / `uia_driver.py` 的 OS 适配层；
+   - 编写 `scripts/build_test_pack.sh` 并在 macOS / Ubuntu 实机完成冒烟与回归验证。
+4. **P2 — 启动第一期·4 与第二期（UI 自动修复 + 测试用例到执行端到端自动化）**
+   - 接入飞书多维表格/文档用例解析 → 自动生成测试模型与三层执行脚本 → 批量调度与测试报告汇总。
