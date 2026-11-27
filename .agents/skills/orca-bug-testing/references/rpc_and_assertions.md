@@ -109,5 +109,9 @@ Use `parse_gcode_3mf(path)` (works identically for CLI and GUI Bridge exports):
 - **`check_vase_mode_continuity()`** (`V25-251` / `M-329`): Counts continuous spiral Z rises and distinguishes genuine `mid_vase_zero_flow_moves` from normal top-Z finish taper moves.
 - **`check_scarf_seam_modulation()`** (`GitHub #14331`): Detects progressive outer-wall flow ramping (`low_flow_ramp_moves`).
 - **`check_prime_tower_bounds()`** (`M-288` / `M-364`): Verifies prime tower presence, move count, and bed-bounds containment.
+- **`check_wipe_tower_layer1_gap()`** (`M-288`): Measures Layer-1 `CP TOOLCHANGE WIPE` scanline spacing and inter-segment unfilled gap (`max_gap_mm`).
+- **`check_m73_firmware_retraction()`** (`M-307`): Tracks `G10`/`G11` counts, `G2`/`G3` arcs, and `M73` progress skips (`max_pct_before_100` / `pct_jump_to_100`).
+- **`check_bridge_infill_anchoring()`** (`V25-268`): Computes distances from `Internal Bridge` endpoints to underlying `Sparse infill` segments (`unanchored_ratio`).
+- **`check_tpms_clip_fragmentation()`** (`V25-300`): Counts `Sparse infill` polylines, travel breaks, and `<1.5mm` near-coincident boundary splits (`near_boundary_splits`).
 - **`extract_comment_values(prefix)`** (`M-364` / `M-347`): Extracts expanded macro comments (`; DIAG_LAYER_Z=`, `; TOTAL_TOOLCHANGES=`) with line/layer/Z context.
 - **`semantic_fingerprint()`** (`V25-254`): Timestamp-free SHA-256 digest of `(layer_idx, role, extruder, moves, length, E)` for repeat-slice determinism checks.

@@ -17,9 +17,11 @@ For end-to-end bug reproduction and regression workflows (from **Feishu cases/bu
      - Pure slicing-kernel bugs (`src/libslic3r/*`) → **`desktop-cli`** (`OrcaCliRunner`, headless, ~2–5s/case; `assembly_3mf.build_orca_3mf()` embeds lightweight PNG thumbnails so headless Session 0 `--export-3mf` never crashes in OpenGL).
      - GUI-session bugs (`src/slic3r/GUI/*`, process/machine/filament configs, colored OBJ CIELAB matching, color-mixing recipes, modifiers/instances/height ranges, per-plate vase/by-object, custom G-code, calibration, live C++ logs, process memory) → **`desktop-gui-bridge`** (`OrcaSession` + `OrcaBridgeClient`, 29 RPC endpoints + Universal Modal Dialog Guard `/ui/auto_modal`).
    - **Layer 2 — Real User-Mode UI Click Lane (`UserModeUIDriver` in `python/orca_bridge/uia_driver.py`)**:
-     - Uses exact in-process wxWidgets `/ui/tree` coordinates + native Windows UIA probe + real OS `SendInput` clicks to catch broken/unclickable UI wiring ("防止出现 UI 无效的问题").
+     - Uses exact in-process wxWidgets `/ui/tree` coordinates + native Windows UIA probe + real OS `SendInput` or WebView2-proof `msg_webview_safe` (`ChildWindowFromPointEx` + `SendMessageTimeoutW`) clicks to catch broken/unclickable UI wiring ("防止出现 UI 无效的问题").
    - **Layer 3 — Visual Verification Lane (`PrintWindow` + `Pillow`/`numpy`) & Computer-Use Fallback (`desktop_helper.py`)**:
-     - Verifies non-blank window/widget rendering (`capture_and_verify_visual`) and only uses OS-level computer-use input for unexpected OS-level freezes or non-wx dialogs.
+     - Verifies non-blank window/widget rendering (`capture_and_verify_visual`), supports `demote_window` non-intrusive runs, and only uses OS-level computer-use input for unexpected OS-level freezes or non-wx dialogs.
+   - **Graceful Shutdown & Parameter Preflight**:
+     - `OrcaSession` always closes via `PostMessageW(WM_CLOSE)` after clearing dirty state before escalating to `terminate()`/`kill()` (protecting shared Sentry Crashpad DB). Validate `CaseOverrides` with `preflight_check_overrides()` before launching runs.
 3. **Never pass a test without trigger proof and effective-config readback.**
    - Exit code `0` alone is NOT a pass.
    - Every run MUST verify (a) effective settings took effect (`Metadata/project_settings.config`, G-code config tail, or `/config/get` with `scope="full"`), (b) `slice_result_valid == True` (when slicing), and (c) the bug's trigger condition actually occurred (toolchanges, support layers, modifier regions, PA objects). If the trigger did not occur, report `NOT_TRIGGERED`, never `PASS`.
@@ -54,7 +56,10 @@ python python\tests\test_live_bugs.py --factory-only
 # 6. Full 22-case Zero-UIA + User-Mode UI + Visual Regression Suite (12 CLI + 10 GUI)
 python python\tests\test_zero_uia_suite.py --exe <pack>\snapmaker-orca.exe --out <out-dir> --lane all
 
-# 7. Focused live GUI bug regression suite (M-363, V25-284, V25-293)
+# 7. Dedicated Feishu Pending-16 suite (with per-case folders & CLI/GUI cross-checks)
+python python\tests\test_feishu_pending16.py --exe <pack>\snapmaker-orca.exe --out <out-dir> --cases-dir cases\feishu_pending16 --lane all
+
+# 8. Focused live GUI bug regression suite (M-363, V25-284, V25-293)
 python python\tests\test_live_bugs.py --exe <pack>\snapmaker-orca.exe --out <out-dir>
 ```
 

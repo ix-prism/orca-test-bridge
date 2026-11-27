@@ -10,9 +10,9 @@
    - **`desktop-cli`（`OrcaCliRunner`）**：面向纯 `libslic3r` 切片内核缺陷，单用例 2–5 秒无头执行；自动隔离 `--datadir`、递归展开配置继承链，并通过 `assembly_3mf.build_orca_3mf()` 自动嵌入轻量 PNG 缩略图，彻底解决无头 Session 0 下 `--export-3mf` 触发 OpenGL 缩略图渲染导致 `0xC0000005` 崩溃的问题。
    - **`desktop-gui-bridge`（`OrcaBridgeClient`，29 个进程内 RPC 接口）**：覆盖工艺/机器/多槽位耗材全量参数读写、多色 `.obj` 导入与 CIELAB 颜色匹配、混色配方匹配、修改器/负零件/高度范围/实例克隆、单盘螺旋花瓶与逐件打印、自定义层暂停/换料 G-code、校准模型生成、C++ 实时日志流、进程内存采样、wxWidgets 进程内控件树 `/ui/tree`，以及**通用模态弹窗守护（Universal Modal Dialog Guard）**（自动捕获并点击螺旋模式确认、"是否迁移参数" `Transfer or discard changes` / `Unsaved Changes` 等弹窗，杜绝无人值守挂死）。
 2. **第二层 — 真实用户态 UI 点击验证（`UserModeUIDriver` / `uia_driver.py`）**：
-   - 结合进程内 wxWidgets `/ui/tree` 精确屏幕坐标、原生 Windows UIA 探测与真实操作系统级 `SendInput` 鼠标点击，专门防止“底层 RPC 正常但前端 UI 按钮不可点击或事件绑定失效”的问题。
+   - 结合进程内 wxWidgets `/ui/tree` 精确屏幕坐标、原生 Windows UIA 探测、真实 OS `SendInput` 鼠标点击，以及 **`msg_webview_safe` 穿透点击模式**（`ChildWindowFromPointEx` 绕过首页全屏透明 WebView2 层 + `SendMessageTimeoutW` 远控免疫无焦点点击），专门防止“底层 RPC 正常但前端 UI 按钮不可点击或事件绑定失效”的问题。
 3. **第三层 — 视觉渲染验证（`PrintWindow` + `Pillow`/`numpy`）与 Computer-Use 应急兜底（`desktop_helper.py`）**：
-   - 使用 `PrintWindow(PW_RENDERFULLCONTENT)` 无遮挡抓取 wx/OpenGL 画面，对整窗及单个控件裁剪区域做非空白/色彩方差健康检查；OS 级键鼠控制仅在遇到异常系统卡点时兜底。
+   - 使用 `PrintWindow(PW_RENDERFULLCONTENT)` 无遮挡抓取 wx/OpenGL 画面，对整窗及单个控件裁剪区域做非空白/色彩方差健康检查，支持 `demote_window` 后台防抢焦点；OS 级键鼠控制仅在遇到异常系统卡点时兜底。
 
 ### 零侵入设计特点
 - **零侵入、无长期 Fork**：主仓库 `~/OrcaSlicer` 始终保持只读洁净（`git status` 为空）。`scripts/build_test_pack.ps1` 基于隔离 `git worktree` + `patches/apply_hooks.py`（约 40 行 `#ifdef ORCA_TEST_BRIDGE` 锚点）+ CMake `DEFER` 注入构建插桩包；支持 `-FastDllOnly` 约 45 秒快速增量重编 `Snapmaker_Orca.dll`。
@@ -59,6 +59,9 @@ python python\tests\test_live_bugs.py --factory-only
 # 22 项三层全量回归套件（12 个无头 CLI 算法用例 + 10 个 GUI/多色OBJ/用户态UI/视觉/弹窗守护用例）：
 python python\tests\test_zero_uia_suite.py --exe "<pack>\snapmaker-orca.exe" --out "<out-dir>" --lane all
 
+# 飞书「02 待核实」16 条算法 Bug 专项验证套件（自动生成每条独立案例目录 + CLI/GUI 交叉复核）：
+python python\tests\test_feishu_pending16.py --exe "<pack>\snapmaker-orca.exe" --out "<out-dir>" --cases-dir cases\feishu_pending16 --lane all
+
 # 专项实机 GUI 回归套件（M-363、V25-284、V25-293）：
 python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<out-dir>"
 ```
@@ -68,10 +71,11 @@ python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<
 ## 核心模块
 
 - **`cpp/`、`cmake/inject.cmake`、`patches/apply_hooks.py`**：仓外 CMake `DEFER` 注入器、最小 `#ifdef ORCA_TEST_BRIDGE` 钩子、29 接口 HTTP JSON-RPC 服务端及 250ms 通用模态弹窗守护。
-- **`python/orca_bridge/`**：`OrcaBridgeClient`、`OrcaSession`（自动隔离 `--datadir` 与带 MD5 尾注的 4 槽位 U1 `Snapmaker_Orca.conf`）、无头 `OrcaCliRunner`、`UserModeUIDriver`（`uia_driver.py`）、`desktop_helper.py`（`PrintWindow` 抓屏 + DPI 感知键鼠兜底）。
-- **`python/gcode_analyzer/`**：纯 Python 模态 G-code 解析器（支持 `G0/G1/G2/G3`、`G90/G91`、`M82/M83`、`G92`），内置裙边层高、支撑 Z 一致性、熨烫风扇恢复、螺旋花瓶连续性、围巾接缝流量调制、擦料塔越界及无时间戳 `semantic_fingerprint()` 确定性指纹。
-- **`python/model_factory/`**：基于 `build123d`（OpenCASCADE B-Rep）+ `trimesh` + `manifold3d` + `numpy` 的 11 类参数化几何配方（`build_box`、`build_multi_cube_grid`、`build_overhang_cantilever`、`build_bridge_span`、`build_stepped_thin_wall`、`build_cylinder_arc`、`build_dirty_mesh`、`build_sub_layer_sheet`、`build_counterbore_block`、`build_stepped_overhang_pedestal`、`build_colored_obj_cube`）与原生 Snapmaker `.3mf` 装配件构建器（`assembly_3mf.py`，带 SHA-256 缓存与贴底/水密预检）。
-- **`python/config_factory/`**：统一四层配置模型 `CaseOverrides`（机器 / 工艺 / 多槽位耗材 / 单物体）、支持 UTF-8 BOM 与递归 `inherits` 展开的 CLI 覆盖器，以及 `.gcode.3mf` 生效配置回读校验。
+- **`python/orca_bridge/`**：`OrcaBridgeClient`、`OrcaSession`（自动隔离 `--datadir`、4 槽位 U1 配置及 **`PostMessageW(WM_CLOSE)` 优雅退出优先**，防止强杀损坏共享 Sentry Crashpad DB）、无头 `OrcaCliRunner`、`UserModeUIDriver`（`uia_driver.py`，支持 `os_sendinput` 与 WebView2 穿透 `msg_webview_safe`）、`desktop_helper.py`。
+- **`python/gcode_analyzer/`**：纯 Python 模态 G-code 解析器（支持 `G0/G1/G2/G3`、`G10/G11`、`M73`、`M106 P3`、`G90/G91`、`M82/M83`、`G92`），内置裙边层高、支撑 Z 一致性、熨烫风扇恢复、螺旋花瓶连续性、围巾接缝流量调制、擦料塔首层缝隙、固件回抽 `M73` 偏移、内部桥接锚定、TPMS 裁剪断口及无时间戳 `semantic_fingerprint()`。
+- **`python/model_factory/`**：基于 `build123d`（OpenCASCADE B-Rep）+ `trimesh` + `manifold3d` + `numpy` 的 **13 类**参数化几何配方（`build_box`、`build_multi_cube_grid`、`build_overhang_cantilever`、`build_bridge_span`、`build_stepped_thin_wall`、`build_cylinder_arc`、`build_dirty_mesh`、`build_sub_layer_sheet`、`build_counterbore_block`、`build_slotted_counterbore_block`、`build_stepped_overhang_pedestal`、`build_island_and_narrow_wall`、`build_colored_obj_cube`）与原生 `.3mf` 装配件构建器（`assembly_3mf.py`，带 SHA-256 缓存、嵌入式缩略图与贴底/水密预检）。
+- **`python/config_factory/`**：统一四层配置模型 `CaseOverrides`、**源码确认的参数依赖预检器**（`preflight_check_overrides`，11 类非法组合/枚举拼写拦截）、支持 UTF-8 BOM 与递归 `inherits` 展开及多槽位区分标识的 CLI 覆盖器，以及 `.gcode.3mf` 生效配置回读校验。
+- **`cases/feishu_pending16/`**：16 条飞书待核实算法 Bug 自包含案例库（每条独立文件夹，含 `README.md` 缺陷与复现说明、`result.json` 量化结论及可直接拖入 Orca 的 `inputs/` 模型；总览见 [SUMMARY.md](cases/feishu_pending16/SUMMARY.md)）。
 - **`scripts/`**：`build_test_pack.ps1`（隔离 worktree 构建 + `-FastDllOnly`）与 `run_interactive_session.ps1`（远程 SSH → Session 1 执行器）。
 
 ## RPC 接口一览（共 29 个）

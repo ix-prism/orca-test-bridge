@@ -10,9 +10,9 @@ Standalone out-of-tree test automation middleware, headless CLI slicer harness, 
    - **`desktop-cli` (`OrcaCliRunner`)**: Drives pure `libslic3r` slicing bugs headlessly (~2–5s/case) using isolated `--datadir`, recursive profile flattening, and native `.3mf` packages with embedded placeholder thumbnails (eliminating headless Session 0 OpenGL crashes).
    - **`desktop-gui-bridge` (`OrcaBridgeClient`, 29 RPC endpoints)**: Zero-UIA in-process wxWidgets JSON-RPC server covering full `PresetBundle` configs, multi-slot filament colors & CIELAB color-mixing match, colored `.obj` import, modifiers/negative volumes/height ranges/instances, per-plate vase/by-object, custom per-layer G-code, calibration generators, live C++ log streaming, process memory telemetry, in-process `/ui/tree` control inspection, and a **Universal Modal Dialog Guard** (`/ui/modals`, `/ui/dismiss_modal`, `/ui/auto_modal`) that safely intercepts Spiral Mode and `"Transfer or discard changes"` popups.
 2. **Layer 2 — Real User-Mode UI Click Verification (`UserModeUIDriver` / `uia_driver.py`)**:
-   - Combines exact in-process wxWidgets `/ui/tree` screen coordinates, native Windows UIA probes, and real OS `SendInput` mouse clicks to catch broken/unresponsive UI event wiring.
+   - Combines exact in-process wxWidgets `/ui/tree` screen coordinates, native Windows UIA probes, real OS `SendInput` mouse clicks, and a WebView2-proof `msg_webview_safe` mode (`ChildWindowFromPointEx` + `SendMessageTimeoutW` bypassing fullscreen transparent `Chrome_RenderWidgetHostHWND` overlays without stealing focus) to catch broken/unresponsive UI event wiring.
 3. **Layer 3 — Visual Verification (`PrintWindow` + `Pillow`/`numpy`) & Computer-Use Fallback (`desktop_helper.py`)**:
-   - Captures occluded or GPU-rendered wx/OpenGL windows cleanly via `PrintWindow(PW_RENDERFULLCONTENT)`, validates non-blank full-window & cropped-widget rendering health, and reserves OS-level computer-use input solely as an emergency fallback.
+   - Captures occluded or GPU-rendered wx/OpenGL windows cleanly via `PrintWindow(PW_RENDERFULLCONTENT)`, validates non-blank full-window & cropped-widget rendering health, supports non-intrusive `demote_window`, and reserves OS-level computer-use input solely as an emergency fallback.
 
 ### Zero-Fork Design Principles
 - **Primary repo stays 100% clean**: `scripts/build_test_pack.ps1` uses a disposable `git worktree`, injects ~40 lines of `#ifdef ORCA_TEST_BRIDGE` anchors (`patches/apply_hooks.py`), and links `cpp/orca_test_bridge` via `-DCMAKE_PROJECT_Snapmaker_Orca_INCLUDE=...`.
@@ -59,6 +59,9 @@ python python\tests\test_live_bugs.py --factory-only
 # Full 22-case 3-layer suite (12 headless CLI + 10 GUI/UI/Visual/Modal-Guard cases):
 python python\tests\test_zero_uia_suite.py --exe "<pack>\snapmaker-orca.exe" --out "<out-dir>" --lane all
 
+# Feishu Pending-16 dedicated algorithm bug suite (generates per-case README + inputs/ + result.json folders + CLI/GUI cross-checks):
+python python\tests\test_feishu_pending16.py --exe "<pack>\snapmaker-orca.exe" --out "<out-dir>" --cases-dir cases\feishu_pending16 --lane all
+
 # Focused live GUI regression suite (M-363, V25-284, V25-293):
 python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<out-dir>"
 ```
@@ -66,10 +69,11 @@ python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<
 ## Components
 
 - **`cpp/` & `cmake/inject.cmake` & `patches/apply_hooks.py`**: Out-of-tree CMake `DEFER` injector, minimal `#ifdef ORCA_TEST_BRIDGE` hooks, 29-endpoint JSON-RPC server, and 250ms Universal Modal Dialog Guard.
-- **`python/orca_bridge/`**: `OrcaBridgeClient`, `OrcaSession` (isolated `--datadir`, 4-slot U1 `Snapmaker_Orca.conf` with MD5 footer), `OrcaCliRunner`, `UserModeUIDriver` (`uia_driver.py`), and `desktop_helper.py` (`PrintWindow` + DPI-aware input).
-- **`python/gcode_analyzer/`**: Modal G-code parser (`G0/G1/G2/G3`, `G90/G91`, `M82/M83`, `G92`), role/toolchange stats, skirt/support-Z/ironing/vase/scarf checks, prime-tower bounds, and timestamp-free `semantic_fingerprint()`.
-- **`python/model_factory/`**: Hybrid `build123d` (OCCT) + `trimesh` + `manifold3d` + `numpy` recipes (`build_box`, `build_multi_cube_grid`, `build_overhang_cantilever`, `build_bridge_span`, `build_stepped_thin_wall`, `build_cylinder_arc`, `build_dirty_mesh`, `build_sub_layer_sheet`, `build_counterbore_block`, `build_stepped_overhang_pedestal`, `build_colored_obj_cube`) + native `.3mf` assembly builder (`assembly_3mf.py`) with SHA-256 cache.
-- **`python/config_factory/`**: Unified 4-layer `CaseOverrides` (`printer` / `print` / `filaments` / `objects`), recursive `inherits` profile flattener (BOM-safe), and `.gcode.3mf` effective-config verifier.
+- **`python/orca_bridge/`**: `OrcaBridgeClient`, `OrcaSession` (isolated `--datadir`, 4-slot U1 `Snapmaker_Orca.conf` with MD5 footer, graceful `PostMessageW(WM_CLOSE)` shutdown protecting shared Sentry Crashpad DB), `OrcaCliRunner`, `UserModeUIDriver` (`uia_driver.py`, with `os_sendinput` & WebView2-proof `msg_webview_safe`), and `desktop_helper.py`.
+- **`python/gcode_analyzer/`**: Modal G-code parser (`G0/G1/G2/G3`, `G10/G11`, `M73`, `M106 P3`, `G90/G91`, `M82/M83`, `G92`), role/toolchange stats, skirt/support-Z/ironing/vase/scarf/wipe-tower-L1-gap/M73-drift/bridge-anchoring/TPMS-fragmentation checks, prime-tower bounds, and timestamp-free `semantic_fingerprint()`.
+- **`python/model_factory/`**: Hybrid `build123d` (OCCT) + `trimesh` + `manifold3d` + `numpy` 13-recipe library (`build_box`, `build_multi_cube_grid`, `build_overhang_cantilever`, `build_bridge_span`, `build_stepped_thin_wall`, `build_cylinder_arc`, `build_dirty_mesh`, `build_sub_layer_sheet`, `build_counterbore_block`, `build_slotted_counterbore_block`, `build_stepped_overhang_pedestal`, `build_island_and_narrow_wall`, `build_colored_obj_cube`) + native `.3mf` assembly builder (`assembly_3mf.py`) with SHA-256 cache.
+- **`python/config_factory/`**: Unified 4-layer `CaseOverrides` (`printer` / `print` / `filaments` / `objects`), source-confirmed parameter dependency preflight validator (`preflight_check_overrides`), recursive `inherits` profile flattener (BOM-safe, distinct multi-slot filament identities), and `.gcode.3mf` effective-config verifier.
+- **`cases/feishu_pending16/`**: Self-contained per-bug reproduction library (16 folders, each with `README.md`, `result.json`, and ready-to-slice `inputs/*.stl|*.3mf`; see [SUMMARY.md](cases/feishu_pending16/SUMMARY.md)).
 - **`scripts/`**: `build_test_pack.ps1` (isolated worktree builder + `-FastDllOnly`) & `run_interactive_session.ps1` (remote SSH → Console Session 1 runner).
 
 ## RPC Endpoints (29 Total)
