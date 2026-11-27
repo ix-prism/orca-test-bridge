@@ -9,6 +9,7 @@
 1. **第一层 — 零 UIA 算法与语义验证（`desktop-cli` + `desktop-gui-bridge`，覆盖 ~90%+ 用例）**：
    - **`desktop-cli`（`OrcaCliRunner`）**：面向纯 `libslic3r` 切片内核缺陷，单用例 2–5 秒无头执行；自动隔离 `--datadir`、递归展开配置继承链，并通过 `assembly_3mf.build_orca_3mf()` 自动嵌入轻量 PNG 缩略图，彻底解决无头 Session 0 下 `--export-3mf` 触发 OpenGL 缩略图渲染导致 `0xC0000005` 崩溃的问题。
    - **`desktop-gui-bridge`（`OrcaBridgeClient`，29 个进程内 RPC 接口）**：覆盖工艺/机器/多槽位耗材全量参数读写、多色 `.obj` 导入与 CIELAB 颜色匹配、混色配方匹配、修改器/负零件/高度范围/实例克隆、单盘螺旋花瓶与逐件打印、自定义层暂停/换料 G-code、校准模型生成、C++ 实时日志流、进程内存采样、wxWidgets 进程内控件树 `/ui/tree`，以及**通用模态弹窗守护（Universal Modal Dialog Guard）**（自动捕获并点击螺旋模式确认、"是否迁移参数" `Transfer or discard changes` / `Unsaved Changes` 等弹窗，杜绝无人值守挂死）。
+   - **CLI 优先、未复现自动升维 GUI 规则**：算法缺陷复现优先走 `desktop-cli` 快速验证（2–5 秒/例）；若 CLI 返回 `PASS` 或 `NOT_TRIGGERED`（未复现），**不得仅凭 CLI 下“未复现/已修复”结论**，必须自动升维到 `desktop-gui-bridge` 再跑一遍真实 `Plater` / `PartPlate` / `Tab` 联动 / `NotificationManager` 告警链路，彻底消除 CLI 与真实用户 GUI 行为差异造成的漏报。
 2. **第二层 — 真实用户态 UI 点击验证（`UserModeUIDriver` / `uia_driver.py`）**：
    - 结合进程内 wxWidgets `/ui/tree` 精确屏幕坐标、原生 Windows UIA 探测、真实 OS `SendInput` 鼠标点击，以及 **`msg_webview_safe` 穿透点击模式**（`ChildWindowFromPointEx` 绕过首页全屏透明 WebView2 层 + `SendMessageTimeoutW` 远控免疫无焦点点击），专门防止“底层 RPC 正常但前端 UI 按钮不可点击或事件绑定失效”的问题。
 3. **第三层 — 视觉渲染验证（`PrintWindow` + `Pillow`/`numpy`）与 Computer-Use 应急兜底（`desktop_helper.py`）**：

@@ -64,6 +64,7 @@ flowchart TD
   - 通用 wx 控件与弹窗守护：`/ui/tree`、`/ui/click`、`/ui/set_value`、`/ui/modals`、`/ui/dismiss_modal`、`/ui/auto_modal`（自动处理螺旋模式确认、参数迁移 `Transfer or discard changes` / `Unsaved Changes` 等弹窗）
 - **11 类参数化模型工厂（`python/model_factory/`）**：`build_box`、`build_multi_cube_grid`、`build_overhang_cantilever`、`build_bridge_span`、`build_stepped_thin_wall`、`build_cylinder_arc`、`build_dirty_mesh`、`build_sub_layer_sheet`、`build_counterbore_block`、`build_stepped_overhang_pedestal`、`build_colored_obj_cube` + 原生 `.3mf` 装配器 `assembly_3mf.py`（带 SHA-256 缓存及水密/贴底预检）。
 - **4 层配置工厂（`python/config_factory/`）**：统一 `CaseOverrides`（机器 / 工艺 / 多槽位耗材 / 单物体），支持 UTF-8 BOM 与递归 `inherits` 展开、`.gcode.3mf` 生效配置回读，以及**源码确认的参数依赖预检器**（`preflight_check_overrides`，提前拦截 `layer_height > nozzle_diameter`、固件回抽与 `wipe` 冲突、单喷头擦料塔与 `ooze_prevention` 冲突、枚举拼写错误等 11 类非法组合）。
+- **CLI 优先 + 未复现自动升维 GUI 规则**：缺陷复现默认先跑 `desktop-cli`（2–5 秒快速出结果）；凡 CLI 未复现（`PASS` / `NOT_TRIGGERED`）的用例，自动升维通过 `desktop-gui-bridge` 再跑一遍真实 GUI 链路并双口径留证，彻底杜绝 CLI 与用户实际 GUI 行为分叉导致的漏报。
 - **GUI 会话与用户态 UI 加固（`launcher.py` / `desktop_helper.py` / `uia_driver.py`）**：
   - `OrcaSession` 支持**`PostMessageW(WM_CLOSE)` 优雅退出优先**（先静默清空未保存状态再关窗），彻底规避强杀损坏共享 Sentry Crashpad DB 导致的 `0xE06D7363` 连锁崩溃；
   - `UserModeUIDriver` 支持 **`msg_webview_safe` 模式**（`ChildWindowFromPointEx` 穿透 WebView2 全屏透明层 + `SendMessageTimeoutW` 远控免疫无焦点点击）与 `demote_window` 后台防抢焦点。

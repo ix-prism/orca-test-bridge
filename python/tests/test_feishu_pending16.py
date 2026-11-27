@@ -1762,6 +1762,11 @@ def main() -> int:
     parser.add_argument("--cases-dir", default="", help="Optional repo cases/ mirror dir for git-tracked per-case folders")
     parser.add_argument("--lane", choices=["cli", "gui", "crosscheck", "all"], default="all")
     parser.add_argument("--case", default="", help="Optional comma-separated bug IDs (e.g. M-288,M-309)")
+    parser.add_argument(
+        "--escalate-gui-on-no-repro",
+        action="store_true",
+        help="Automatically escalate any CLI case returning PASS/NOT_TRIGGERED to desktop-gui-bridge cross-check.",
+    )
     args = parser.parse_args()
 
     exe_path = pathlib.Path(args.exe)
@@ -1784,8 +1789,16 @@ def main() -> int:
         report["cli_cases"] = run_cli_pending_cases(exe_path, out_dir, cache_dir, selected, cases_mirror)
     if args.lane in ("gui", "all"):
         report["gui_cases"] = run_gui_pending_cases(exe_path, out_dir, cache_dir, selected, cases_mirror)
-    if args.lane in ("crosscheck", "all"):
-        report["gui_crosschecks"] = run_gui_crosscheck_cases(exe_path, out_dir, cache_dir, selected, cases_mirror)
+    if args.lane in ("crosscheck", "all") or args.escalate_gui_on_no_repro:
+        xc_selected = selected
+        if args.escalate_gui_on_no_repro and args.lane == "cli":
+            no_repro_ids = {
+                c["case_id"]
+                for c in report["cli_cases"]
+                if c.get("verdict") in ("PASS", "NOT_TRIGGERED")
+            }
+            xc_selected = no_repro_ids if xc_selected is None else (xc_selected & no_repro_ids)
+        report["gui_crosschecks"] = run_gui_crosscheck_cases(exe_path, out_dir, cache_dir, xc_selected, cases_mirror)
 
     if args.lane != "crosscheck":
         report_path = out_dir / "feishu_pending16_report.json"

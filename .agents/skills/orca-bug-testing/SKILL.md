@@ -56,6 +56,11 @@ Pick the **lowest-cost channel that faithfully executes the target code path**:
 | Need cloud-slicer parity check or U1 cloud-engine verification | **`cloud-wsl`** (`orca-slice-engine`) | Secondary cross-check only; never assume desktop and cloud share identical resource/feature builds. |
 | Requires physical hardware / MQTT / firmware runtime | **Simulator or Real Printer** | Split off the offline G-code assertion to `desktop-cli`; flag physical part as `MANUAL_HARDWARE`. |
 
+**CLI-First → GUI Escalation Rule (Mandatory for Bug Reproduction)**:
+- Always start pure-algorithm tickets in **`desktop-cli`** for 2–5s feedback.
+- If `desktop-cli` reproduces the defect (`REPRODUCED`), stop and archive evidence immediately.
+- If `desktop-cli` returns **`PASS` or `NOT_TRIGGERED`**, **never conclude "cannot reproduce" or "already fixed" from CLI alone** — automatically escalate and re-run the same case through **`desktop-gui-bridge`** (`OrcaSession` + `OrcaBridgeClient`) to rule out CLI-vs-GUI divergence (`PartPlate` wipe-tower state, `Tab` parameter coupling, `NotificationManager` warnings, preview rendering, or CLI-only config guards), and report both CLI and GUI results side-by-side.
+
 **Anti-pattern**: Never use Windows UIA / pixel clicking for slicing algorithm tests, and never use `--arrange 1` in desktop CLI without checking whether the target build hits the known `0xC0000005` CLI arrange crash (use pre-positioned `.3mf` via `assembly_3mf.build_orca_3mf` for CLI or `POST /plate/arrange` via GUI bridge). Always enable `client.set_auto_modal(policy="accept"|"discard")` in unattended GUI sessions so confirmation/transfer dialogs never block.
 
 ---
