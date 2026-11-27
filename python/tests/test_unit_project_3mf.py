@@ -35,12 +35,23 @@ from orca_bridge.project_3mf_verifier import (
 
 def test_td_fixtures_and_structure_verifier(tmp_dir: pathlib.Path) -> None:
     # Verify representative TD fixtures generate & parse cleanly
-    for td_id in ("TD-01", "TD-02", "TD-03", "TD-04", "TD-05", "TD-07", "TD-10", "TD-11", "TD-13", "TD-17", "TD-18", "TD-20"):
+    for td_id in (
+        "TD-01", "TD-02", "TD-03", "TD-04", "TD-05", "TD-07", "TD-09",
+        "TD-10", "TD-11", "TD-12", "TD-13", "TD-16", "TD-17", "TD-18", "TD-20", "TD-21",
+    ):
         p = materialize_td_fixture(td_id, tmp_dir)
         assert p.is_file(), f"Missing {td_id}"
         snap = inspect_3mf(p)
         assert len(snap.meshes) >= 1
         assert snap.project_settings is not None
+
+    # Verify TD-12 uses native OrcaSlicer row-style mixed_filament_definitions
+    snap12 = inspect_3mf(tmp_dir / "TD-12_mixed_filament_rows.3mf")
+    mdef = snap12.project_settings["mixed_filament_definitions"]
+    rows = mdef.split(";")
+    assert len(rows) == 2
+    assert rows[0].startswith("1,2,1,1,40,0,g,w,m2,z0,xa0,xb0,d0,o0,u1,cm0")
+    assert rows[1].startswith("2,3,1,1,65,0,g,w,m0,z0,xa0,xb0,d0,o0,u2,cm3,r1/0.8/0.2")
 
     # Verify TD-13 has 65 filament slots
     snap13 = inspect_3mf(tmp_dir / "TD-13_65_slots_boundary.3mf")
@@ -160,6 +171,8 @@ def test_process_whitelist_diff_modes_and_aliases() -> None:
 
 
 def test_launcher_u1_seed_helpers() -> None:
+    from orca_bridge.project_3mf_verifier import _norm_val
+
     no_u1 = build_non_u1_conf()
     assert all("U1" not in m["model"] for m in no_u1["models"])
     assert "U1" not in no_u1["presets"]["machine"]
@@ -168,8 +181,21 @@ def test_launcher_u1_seed_helpers() -> None:
     assert any(m["model"] == "Snapmaker U1" for m in inact["models"])
     assert "U1" not in inact["presets"]["machine"]
 
-    defs = make_row_mixed_definitions([{"component_a": 1, "component_b": 2, "mix_b_percent": 35}])
-    assert "a=1;b=2;pct=35" in defs
+    defs = make_row_mixed_definitions(
+        [
+            {"component_a": 1, "component_b": 2, "mix_b_percent": 35, "manual_pattern": "112"},
+            {"component_a": 1, "component_b": 3, "mix_b_percent": 50, "gradient_enabled": True, "gradient_start": 0.75, "gradient_end": 0.25},
+        ]
+    )
+    parts = defs.split(";")
+    assert len(parts) == 2
+    assert parts[0] == "1,2,1,1,35,0,g,w,m2,z0,xa0,xb0,d0,o0,u1,112"
+    assert parts[1] == "1,3,1,1,50,0,g,w,m2,z0,xa0,xb0,d0,o0,u2,r1/0.75/0.25"
+
+    # Comma / semicolon list whitespace normalization prevents false-positive roundtrip drift
+    assert _norm_val("48x48/PNG,300x300/PNG") == _norm_val("48x48/PNG, 300x300/PNG")
+    assert _norm_val("1,2; 3, 4") == _norm_val("1, 2;3,4")
+
     slots = make_filament_slots(64)
     assert len(slots["filament_colour"]) == 64
 

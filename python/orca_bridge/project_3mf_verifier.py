@@ -327,6 +327,18 @@ def _norm_val(v: Any) -> Any:
                 return f"{f:.6g}"
         except ValueError:
             pass
+        # Normalize incidental whitespace around comma/semicolon list separators
+        # (e.g. '48x48/PNG,300x300/PNG' vs '48x48/PNG, 300x300/PNG' on roundtrip).
+        if "," in s or ";" in s:
+            if ";" in s and "," not in s:
+                s = ";".join(part.strip() for part in s.split(";"))
+            elif "," in s and ";" not in s:
+                s = ",".join(part.strip() for part in s.split(","))
+            else:
+                s = ";".join(
+                    ",".join(tok.strip() for tok in row.split(","))
+                    for row in s.split(";")
+                )
         return s
     return v
 
@@ -558,7 +570,7 @@ def verify_roundtrip_idempotency(
     first: ThreeMfSnapshot,
     second: ThreeMfSnapshot,
     *,
-    ignore_project_keys: Iterable[str] = ("version", "from", "timestamp", "thumbnails"),
+    ignore_project_keys: Iterable[str] = ("version", "from", "timestamp"),
 ) -> dict[str, Any]:
     """Verify save -> reload -> save produces semantically identical structure, meshes, plates, and settings (#44)."""
     struct_res = verify_structure_and_mesh_fidelity(first, second, allow_xy_shift=False, check_paint=True, check_plates=True)

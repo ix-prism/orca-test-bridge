@@ -329,32 +329,79 @@ def make_filament_slots(
     }
 
 
+def _fmt_compact_float(val: float, decimals: int = 4) -> str:
+    s = f"{float(val):.{decimals}f}".rstrip("0").rstrip(".")
+    return "0" if s in ("", "-0") else s
+
+
 def make_row_mixed_definitions(rows: list[dict[str, Any]]) -> str:
     """
-    Serialize Snapmaker/Creality row-style `mixed_filament_definitions` entries.
+    Serialize native OrcaSlicer / Snapmaker Orca `mixed_filament_definitions` rows.
+
+    Matches `MixedFilamentManager::serialize_custom_entries()` / `parse_row_definition()`
+    in `src/libslic3r/MixedFilament.cpp`:
+      - Rows are separated by `;`
+      - Per-row fields are separated by `,`:
+        `a,b,enabled,custom,mix_b_percent,pointillism,g<ids>,w<weights>,m<mode>,z<sublayers>,xa<off_a>,xb<off_b>,d<deleted>,o<origin_auto>,u<stable_id>[,cm<ui_mode>][,r1/<start>/<end>][,<manual_pattern>]`
 
     Each row dict accepts:
-      component_a (1-based), component_b (1-based), mix_b_percent (0..100),
-      ratio_a (default 1), ratio_b (default 1), gradient_enabled (default False),
-      gradient_start (0.8), gradient_end (0.2), manual_pattern (""), enabled (True).
+      component_a (1-based), component_b (1-based), mix_b_percent (0..100, default 50),
+      enabled (True), custom (True), deleted (False), origin_auto (False),
+      distribution_mode (2=Simple, 0=LayerCycle, 1=SameLayerPointillisme),
+      local_z_max_sublayers (0), component_a_surface_offset (0.0), component_b_surface_offset (0.0),
+      gradient_component_ids (""), gradient_component_weights (""),
+      gradient_enabled (False), gradient_start (0.8), gradient_end (0.2),
+      ui_mode (-1 or 0=RATIO/1=CYCLE/2=MATCH/3=GRADIENT), manual_pattern (""),
+      stable_id (auto 1..N if omitted).
     """
-    tokens: list[str] = []
+    serialized_rows: list[str] = []
     for idx, r in enumerate(rows, start=1):
         a = int(r.get("component_a", 1))
         b = int(r.get("component_b", 2))
-        pct = int(r.get("mix_b_percent", 50))
-        ra = int(r.get("ratio_a", 1))
-        rb = int(r.get("ratio_b", 1))
-        grad = 1 if r.get("gradient_enabled", False) else 0
-        gs = float(r.get("gradient_start", 0.8))
-        ge = float(r.get("gradient_end", 0.2))
-        pat = str(r.get("manual_pattern", ""))
         en = 1 if r.get("enabled", True) else 0
-        # Compact key=value row syntax parseable as a structured descriptor
-        tokens.append(
-            f"id={idx};a={a};b={b};pct={pct};ra={ra};rb={rb};grad={grad};gs={gs:.2f};ge={ge:.2f};pat={pat};en={en}"
-        )
-    return "|".join(tokens)
+        custom = 1 if r.get("custom", True) else 0
+        pct = max(0, min(100, int(r.get("mix_b_percent", 50))))
+        pt_all = 1 if r.get("pointillism_all_filaments", False) else 0
+        g_ids = str(r.get("gradient_component_ids", ""))
+        g_weights = str(r.get("gradient_component_weights", ""))
+        mode = max(0, min(2, int(r.get("distribution_mode", 2))))
+        z_max = max(0, int(r.get("local_z_max_sublayers", 0)))
+        xa = _fmt_compact_float(float(r.get("component_a_surface_offset", 0.0)))
+        xb = _fmt_compact_float(float(r.get("component_b_surface_offset", 0.0)))
+        deleted = 1 if r.get("deleted", False) else 0
+        origin_auto = 1 if r.get("origin_auto", False) else 0
+        stable_id = int(r.get("stable_id", idx))
+
+        fields = [
+            str(a),
+            str(b),
+            str(en),
+            str(custom),
+            str(pct),
+            str(pt_all),
+            f"g{g_ids}",
+            f"w{g_weights}",
+            f"m{mode}",
+            f"z{z_max}",
+            f"xa{xa}",
+            f"xb{xb}",
+            f"d{deleted}",
+            f"o{origin_auto}",
+            f"u{stable_id}",
+        ]
+        ui_mode = int(r.get("ui_mode", -1))
+        if ui_mode >= 0:
+            fields.append(f"cm{ui_mode}")
+        if r.get("gradient_enabled", False):
+            gs = _fmt_compact_float(float(r.get("gradient_start", 0.8)))
+            ge = _fmt_compact_float(float(r.get("gradient_end", 0.2)))
+            fields.append(f"r1/{gs}/{ge}")
+        pat = str(r.get("manual_pattern", "")).strip()
+        if pat:
+            fields.append(pat)
+
+        serialized_rows.append(",".join(fields))
+    return ";".join(serialized_rows)
 
 
 def build_project_3mf(
@@ -787,6 +834,23 @@ def materialize_td_fixture(td_id: str, out_dir: str | Path) -> Path:
     if key == "TD-08":  # Corrupted JSON project_settings
         return build_corrupted_3mf("broken_json", root / "TD-08_broken_json.3mf")
 
+    if key == "TD-09":  # Single-extruder multi-material source (tests U1 multi-tool & user-device preservation)
+        return build_project_3mf(
+            [
+                ObjectSpec(name="SingleExt_PartA", volumes=[VolumeSpec(mesh=cube20, name="SingleExt_PartA", extruder=1)],
+                           instances=[InstanceSpec(offset_xyz=(95.0, 120.0, 0.0))]),
+                ObjectSpec(name="SingleExt_PartB", volumes=[VolumeSpec(mesh=cyl15, name="SingleExt_PartB", extruder=2)],
+                           instances=[InstanceSpec(offset_xyz=(155.0, 120.0, 0.0))]),
+            ],
+            root / "TD-09_single_extruder_multimat.3mf",
+            vendor="bambu",
+            project_settings_overrides={
+                **make_filament_slots(2, colors=["#FF8000", "#0078D7"], types=["PLA", "PETG"]),
+                "single_extruder_multi_material": "1",
+                "nozzle_diameter": ["0.4"],
+            },
+        )
+
     if key == "TD-10":  # Same-color distinct-preset + material variant matrix
         return build_project_3mf(
             [
@@ -819,6 +883,62 @@ def materialize_td_fixture(td_id: str, out_dir: str | Path) -> Path:
             ),
         )
 
+    if key == "TD-12":  # Native row-style mixed filaments (non-gradient ratio + gradient + virtual slot assignment)
+        return build_project_3mf(
+            [
+                ObjectSpec(
+                    name="MixedRatioPart",
+                    volumes=[VolumeSpec(mesh=cube20, name="MixedRatioPart", extruder=4)],  # 1st virtual mixed slot (3 physical + 1)
+                    instances=[InstanceSpec(offset_xyz=(95.0, 120.0, 0.0))],
+                ),
+                ObjectSpec(
+                    name="MixedGradientPart",
+                    volumes=[VolumeSpec(mesh=cyl15, name="MixedGradientPart", extruder=5)],  # 2nd virtual mixed slot
+                    instances=[InstanceSpec(offset_xyz=(165.0, 120.0, 0.0))],
+                ),
+            ],
+            root / "TD-12_mixed_filament_rows.3mf",
+            vendor="snapmaker",
+            project_settings_overrides={
+                **make_filament_slots(
+                    3,
+                    colors=["#E53935", "#0078D7", "#FDD835"],
+                    types=["PLA", "PLA", "PLA"],
+                    preset_names=[
+                        "Generic PLA @U1 0.4 nozzle",
+                        "Generic PLA @U1 0.4 nozzle",
+                        "Generic PLA @U1 0.4 nozzle",
+                    ],
+                ),
+                "mixed_filament_definitions": make_row_mixed_definitions(
+                    [
+                        {
+                            "component_a": 1,
+                            "component_b": 2,
+                            "mix_b_percent": 40,
+                            "enabled": True,
+                            "custom": True,
+                            "distribution_mode": 2,
+                            "gradient_enabled": False,
+                            "ui_mode": 0,
+                        },
+                        {
+                            "component_a": 2,
+                            "component_b": 3,
+                            "mix_b_percent": 65,
+                            "enabled": True,
+                            "custom": True,
+                            "distribution_mode": 0,
+                            "gradient_enabled": True,
+                            "gradient_start": 0.8,
+                            "gradient_end": 0.2,
+                            "ui_mode": 3,
+                        },
+                    ]
+                ),
+            },
+        )
+
     if key == "TD-13":  # 65-slot boundary overflow (slot 65 referenced by an object)
         return build_project_3mf(
             [
@@ -830,6 +950,22 @@ def materialize_td_fixture(td_id: str, out_dir: str | Path) -> Path:
             root / "TD-13_65_slots_boundary.3mf",
             vendor="orca",
             project_settings_overrides=make_filament_slots(65),
+        )
+
+    if key == "TD-16":  # Process 3-mode comparison fixture (modified + default + outside-whitelist sentinel)
+        return build_project_3mf(
+            [ObjectSpec(name="ProcessModesCube", volumes=[VolumeSpec(mesh=cube20, name="ProcessModesCube", extruder=1)])],
+            root / "TD-16_process_modes_diff.3mf",
+            vendor="bambu",
+            project_settings_overrides={
+                **make_filament_slots(1, colors=["#FF8000"], types=["PLA"]),
+                "layer_height": "0.16",           # differs from 0.20 default
+                "wall_loops": "4",                # differs from 2 default
+                "sparse_infill_density": "25%",   # differs from 15% default
+                "top_shell_layers": "5",          # default-like
+                "enable_support": "1",            # differs from 0 default
+                "machine_max_acceleration_x": ["18000", "18000"],  # hardware key outside process whitelist
+            },
         )
 
     if key == "TD-17":  # Hierarchy, Chinese names, rotation/scale/non-zero Z, MMU face painting
@@ -887,6 +1023,20 @@ def materialize_td_fixture(td_id: str, out_dir: str | Path) -> Path:
             root / "TD-20 测试模型 (中文 空格 & 括号).3MF",
             vendor="bambu",
             project_settings_overrides=make_filament_slots(1),
+        )
+
+    if key == "TD-21":  # High-flow TPU & non-0.4mm nozzle compatibility matrix (#17, #34)
+        return build_project_3mf(
+            [ObjectSpec(name="HighFlowTPU_Nozzle02", volumes=[VolumeSpec(mesh=cube20, name="HighFlowTPU_Nozzle02", extruder=1)])],
+            root / "TD-21_highflow_tpu_nozzle02.3mf",
+            vendor="bambu",
+            project_settings_overrides={
+                **make_filament_slots(1, colors=["#00ACC1"], types=["TPU"], preset_names=["Bambu TPU 95A HF @BBL X1C"]),
+                "nozzle_diameter": ["0.2"],
+                "layer_height": "0.12",
+                "filament_max_volumetric_speed": ["12"],
+                "outer_wall_speed": "120",
+            },
         )
 
     raise ValueError(f"Unsupported or custom TD id: {td_id}")
