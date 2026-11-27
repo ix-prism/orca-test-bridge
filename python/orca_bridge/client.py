@@ -92,8 +92,34 @@ class OrcaBridgeClient:
     def new_project(self) -> dict[str, Any]:
         return self._request("POST", "/project/new", {})
 
-    def load_project(self, path: str, mode: str = "project") -> dict[str, Any]:
-        return self._request("POST", "/project/load", {"path": path, "mode": mode}, timeout=90.0)
+    def load_project(
+        self,
+        path: str,
+        mode: str = "project",
+        *,
+        async_mode: bool = False,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"path": path, "mode": mode}
+        if async_mode:
+            payload["async"] = True
+        return self._request("POST", "/project/load", payload, timeout=90.0)
+
+    def load_status(self) -> dict[str, Any]:
+        """Non-blocking status probe for an in-flight async load_project()."""
+        return self._request("GET", "/project/load_status", timeout=10.0)
+
+    def wait_load_complete(
+        self,
+        timeout: float = 60.0,
+        poll_interval: float = 0.2,
+    ) -> dict[str, Any]:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            st = self.load_status()
+            if not st.get("loading", False):
+                return st
+            time.sleep(poll_interval)
+        raise BridgeError(f"Timed out waiting for async project load after {timeout}s")
 
     def load_files(self, paths: list[str]) -> dict[str, Any]:
         """Loads model files one-by-one to avoid the GUI 'single object with multiple parts?' modal."""
@@ -167,8 +193,21 @@ class OrcaBridgeClient:
             payload["scale"] = scale
         return self._request("POST", "/object/set_transform", payload)
 
-    def get_config(self, keys: list[str], scope: str = "full") -> dict[str, Any]:
-        return self._request("POST", "/config/get", {"keys": keys, "scope": scope})["values"]
+    def get_config(
+        self,
+        keys: list[str] | None = None,
+        scope: str = "full",
+        *,
+        all_keys: bool = False,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"scope": scope}
+        if all_keys:
+            payload["all"] = True
+        elif keys is not None:
+            payload["keys"] = keys
+        else:
+            payload["all"] = True
+        return self._request("POST", "/config/get", payload)["values"]
 
     def set_config(
         self,
@@ -277,6 +316,7 @@ class OrcaBridgeClient:
         spiral_mode: bool | str | None = None,
         bed_type: int | None = None,
         name: str | None = None,
+        locked: bool | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {"plate_index": plate_index}
         if print_sequence is not None:
@@ -287,6 +327,8 @@ class OrcaBridgeClient:
             payload["bed_type"] = bed_type
         if name is not None:
             payload["name"] = name
+        if locked is not None:
+            payload["locked"] = locked
         return self._request("POST", "/plate/set_config", payload)
 
     def get_custom_gcode(self, plate_index: int | None = None) -> dict[str, Any]:
@@ -311,8 +353,17 @@ class OrcaBridgeClient:
     def select_preset(self, preset_type: str, name: str) -> dict[str, Any]:
         return self._request("POST", "/presets/select", {"type": preset_type, "name": name})
 
-    def set_filament_count(self, count: int) -> dict[str, Any]:
-        return self._request("POST", "/filaments/set_count", {"count": count})
+    def set_filament_count(self, count: int, timeout: float = 180.0) -> dict[str, Any]:
+        return self._request("POST", "/filaments/set_count", {"count": count}, timeout=timeout)
+
+    def project_filaments(self) -> dict[str, Any]:
+        """Inspect all physical filament slots and virtual mixed filament recipes."""
+        return self._request("GET", "/project/filaments")
+
+    def presets_state(self, *, visible_only: bool = True) -> dict[str, Any]:
+        """Inspect active/visible printer presets, dirty flags, and U1 presence/duplication."""
+        q = "?visible_only=" + ("1" if visible_only else "0")
+        return self._request("GET", f"/presets/state{q}")
 
     def select_plate(self, plate_index: int, need_slice: bool = False) -> dict[str, Any]:
         return self._request(
@@ -523,14 +574,37 @@ class OrcaBridgeClient:
     def modals(self) -> dict[str, Any]:
         return self._request("GET", "/ui/modals")
 
-    def dismiss_modal(self, action: str = "accept", button_label: str = "") -> dict[str, Any]:
+    def dismiss_modal(
+        self,
+        action: str = "accept",
+        button_label: str = "",
+        *,
+        title_contains: str = "",
+        text_contains: str = "",
+    ) -> dict[str, Any]:
         payload: dict[str, Any] = {"action": action}
         if button_label:
             payload["button_label"] = button_label
+        if title_contains:
+            payload["title_contains"] = title_contains
+        if text_contains:
+            payload["text_contains"] = text_contains
         return self._request("POST", "/ui/dismiss_modal", payload)
 
-    def set_auto_modal(self, policy: str = "accept", clear_history: bool = False) -> dict[str, Any]:
-        return self._request("POST", "/ui/auto_modal", {"policy": policy, "clear_history": clear_history})
+    def set_auto_modal(
+        self,
+        policy: str = "accept",
+        clear_history: bool = False,
+        *,
+        title_contains: str = "",
+        text_contains: str = "",
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"policy": policy, "clear_history": clear_history}
+        if title_contains:
+            payload["title_contains"] = title_contains
+        if text_contains:
+            payload["text_contains"] = text_contains
+        return self._request("POST", "/ui/auto_modal", payload)
 
     def reset_dirty_presets(self) -> dict[str, Any]:
         return self._request("POST", "/presets/reset_dirty", {})

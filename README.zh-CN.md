@@ -8,7 +8,7 @@
 
 1. **第一层 — 零 UIA 算法与语义验证（`desktop-cli` + `desktop-gui-bridge`，覆盖 ~90%+ 用例）**：
    - **`desktop-cli`（`OrcaCliRunner`）**：面向纯 `libslic3r` 切片内核缺陷，单用例 2–5 秒无头执行；自动隔离 `--datadir`、递归展开配置继承链，并通过 `assembly_3mf.build_orca_3mf()` 自动嵌入轻量 PNG 缩略图，彻底解决无头 Session 0 下 `--export-3mf` 触发 OpenGL 缩略图渲染导致 `0xC0000005` 崩溃的问题。
-   - **`desktop-gui-bridge`（`OrcaBridgeClient`，29 个进程内 RPC 接口）**：覆盖工艺/机器/多槽位耗材全量参数读写、多色 `.obj` 导入与 CIELAB 颜色匹配、混色配方匹配、修改器/负零件/高度范围/实例克隆、单盘螺旋花瓶与逐件打印、自定义层暂停/换料 G-code、校准模型生成、C++ 实时日志流、进程内存采样、wxWidgets 进程内控件树 `/ui/tree`，以及**通用模态弹窗守护（Universal Modal Dialog Guard）**（自动捕获并点击螺旋模式确认、"是否迁移参数" `Transfer or discard changes` / `Unsaved Changes` 等弹窗，杜绝无人值守挂死）。
+   - **`desktop-gui-bridge`（`OrcaBridgeClient`，32 个进程内 RPC 接口）**：覆盖工艺/机器/多槽位耗材全量参数读写（`all=true` 全量导出）、异步项目加载（`/project/load` `async=true` + `/project/load_status`）、设备/预设状态与混色配方查询（`/presets/state`、`/project/filaments`、放宽至 128 槽位）、对象网格拓扑与 MMU 面涂色哈希（`/objects`）、多盘锁定/归属/擦拭塔状态（`/plates`）、多色 `.obj` 导入与 CIELAB 颜色匹配、修改器/负零件/高度范围/实例克隆、单盘螺旋花瓶与逐件打印、自定义层暂停/换料 G-code、校准模型生成、C++ 实时日志流、进程内存采样、wxWidgets 进程内控件树 `/ui/tree`，以及**规则化通用模态弹窗守护（Rule-Based Universal Modal Dialog Guard）**（`/ui/modals` 返回交互控件列表，`/ui/auto_modal` 支持 `log_only` 与标题/正文过滤）。
    - **CLI 优先、未复现自动升维 GUI 规则**：算法缺陷复现优先走 `desktop-cli` 快速验证（2–5 秒/例）；若 CLI 返回 `PASS` 或 `NOT_TRIGGERED`（未复现），**不得仅凭 CLI 下“未复现/已修复”结论**，必须自动升维到 `desktop-gui-bridge` 再跑一遍真实 `Plater` / `PartPlate` / `Tab` 联动 / `NotificationManager` 告警链路，彻底消除 CLI 与真实用户 GUI 行为差异造成的漏报。
 2. **第二层 — 真实用户态 UI 点击验证（`UserModeUIDriver` / `uia_driver.py`）**：
    - 结合进程内 wxWidgets `/ui/tree` 精确屏幕坐标、原生 Windows UIA 探测、真实 OS `SendInput` 鼠标点击，以及 **`msg_webview_safe` 穿透点击模式**（`ChildWindowFromPointEx` 绕过首页全屏透明 WebView2 层 + `SendMessageTimeoutW` 远控免疫无焦点点击），专门防止“底层 RPC 正常但前端 UI 按钮不可点击或事件绑定失效”的问题。
@@ -52,8 +52,9 @@ pip install -e ".[modeling,dev]"
 ### 3. 运行离线自检与 22 项三层实机回归套件
 
 ```powershell
-# 离线核心单测（gcode_analyzer、assembly_3mf、config_factory、Mock BridgeServer、模型配方）：
+# 离线核心单测（gcode_analyzer、assembly_3mf、project_3mf_factory/verifier、config_factory、Mock BridgeServer、模型配方）：
 python python\tests\test_unit_core.py
+python python\tests\test_unit_project_3mf.py
 python python\tests\smoke_and_bugs.py --mock
 python python\tests\test_live_bugs.py --factory-only
 
@@ -71,25 +72,25 @@ python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<
 
 ## 核心模块
 
-- **`cpp/`、`cmake/inject.cmake`、`patches/apply_hooks.py`**：仓外 CMake `DEFER` 注入器、最小 `#ifdef ORCA_TEST_BRIDGE` 钩子、29 接口 HTTP JSON-RPC 服务端及 250ms 通用模态弹窗守护。
-- **`python/orca_bridge/`**：`OrcaBridgeClient`、`OrcaSession`（自动隔离 `--datadir`、4 槽位 U1 配置及 **`PostMessageW(WM_CLOSE)` 优雅退出优先**，防止强杀损坏共享 Sentry Crashpad DB）、无头 `OrcaCliRunner`、`UserModeUIDriver`（`uia_driver.py`，支持 `os_sendinput` 与 WebView2 穿透 `msg_webview_safe`）、`desktop_helper.py`。
+- **`cpp/`、`cmake/inject.cmake`、`patches/apply_hooks.py`**：仓外 CMake `DEFER` 注入器、最小 `#ifdef ORCA_TEST_BRIDGE` 钩子、32 接口 HTTP JSON-RPC 服务端（异步项目加载、全量配置导出、混色配方与设备列表探测、网格/面涂色与盘锁定状态）及 250ms 规则化通用模态弹窗守护。
+- **`python/orca_bridge/`**：`OrcaBridgeClient`、`OrcaSession`（支持隔离或复用 `--datadir`、U1 / 无 U1 / 非当前 U1 预设种子及 `PostMessageW(WM_CLOSE)` 优雅退出）、`project_3mf_verifier.py`（3MF 结构/网格/面涂色保真、221 项工艺白名单 diff、只读源文件校验与往返幂等比对）、无头 `OrcaCliRunner`、`UserModeUIDriver`（`uia_driver.py`）、`desktop_helper.py`。
 - **`python/gcode_analyzer/`**：纯 Python 模态 G-code 解析器（支持 `G0/G1/G2/G3`、`G10/G11`、`M73`、`M106 P3`、`G90/G91`、`M82/M83`、`G92`），内置裙边层高、支撑 Z 一致性、熨烫风扇恢复、螺旋花瓶连续性、围巾接缝流量调制、擦料塔首层缝隙、固件回抽 `M73` 偏移、内部桥接锚定、TPMS 裁剪断口及无时间戳 `semantic_fingerprint()`。
-- **`python/model_factory/`**：基于 `build123d`（OpenCASCADE B-Rep）+ `trimesh` + `manifold3d` + `numpy` 的 **13 类**参数化几何配方（`build_box`、`build_multi_cube_grid`、`build_overhang_cantilever`、`build_bridge_span`、`build_stepped_thin_wall`、`build_cylinder_arc`、`build_dirty_mesh`、`build_sub_layer_sheet`、`build_counterbore_block`、`build_slotted_counterbore_block`、`build_stepped_overhang_pedestal`、`build_island_and_narrow_wall`、`build_colored_obj_cube`）与原生 `.3mf` 装配件构建器（`assembly_3mf.py`，带 SHA-256 缓存、嵌入式缩略图与贴底/水密预检）。
+- **`python/model_factory/`**：基于 `build123d`（OpenCASCADE B-Rep）+ `trimesh` + `manifold3d` + `numpy` 的 **15 类**参数化几何配方、原生 `.3mf` 装配件构建器（`assembly_3mf.py`）与多厂商 3MF 项目合成器（`project_3mf_factory.py`，覆盖 BambuStudio / OrcaSlicer / Creality_Print / Snapmaker_Orca / Unknown / 冲突来源 / 旧版本 / 损坏 / 65 槽位 / 多盘锁定 / MMU 面涂色等 `TD-01`–`TD-21` 样本）。
 - **`python/config_factory/`**：统一四层配置模型 `CaseOverrides`、**源码确认的参数依赖预检器**（`preflight_check_overrides`，11 类非法组合/枚举拼写拦截）、支持 UTF-8 BOM 与递归 `inherits` 展开及多槽位区分标识的 CLI 覆盖器，以及 `.gcode.3mf` 生效配置回读校验。
 - **`cases/feishu_pending16/`**：16 条飞书待核实算法 Bug 自包含案例库（每条独立文件夹，含 `README.md` 缺陷与复现说明、`result.json` 量化结论及可直接拖入 Orca 的 `inputs/` 模型；总览见 [SUMMARY.md](cases/feishu_pending16/SUMMARY.md)）。
 - **`scripts/`**：`build_test_pack.ps1`（隔离 worktree 构建 + `-FastDllOnly`）与 `run_interactive_session.ps1`（远程 SSH → Session 1 执行器）。
 
-## RPC 接口一览（共 29 个）
+## RPC 接口一览（共 32 个）
 
 | 分类 | 接口路径 |
 |---|---|
 | **状态、内存与实时日志** | `GET /health`、`GET /process/metrics`、`GET /logs`、`POST /logs/level`、`GET /notifications` |
-| **项目与多色 OBJ 导入** | `POST /project/new`、`POST /project/load`、`POST /project/load_obj_colored`、`POST /project/export_3mf` |
-| **对象、修改器与层高区间** | `GET /objects`、`POST /object/delete`、`POST /object/set_extruder`、`POST /object/set_config`、`POST /object/set_transform`、`POST /object/add_instance`、`POST /object/add_primitive_volume`、`POST /object/set_volume_config`、`POST /object/set_layer_range` |
-| **参数、预设与颜色匹配** | `POST /config/get`（默认 `scope="full"`）、`POST /config/set`、`GET /presets/list`、`POST /presets/select`、`POST /presets/reset_dirty`、`POST /filaments/set_count`、`POST /filaments/set_colors`、`POST /filaments/color_match` |
-| **打印板、自定义 G-code 与切片** | `GET /plates`、`POST /plate/add`、`POST /plate/delete`、`POST /plate/select`、`POST /plate/arrange`、`POST /plate/set_config`、`GET/POST /plate/custom_gcode`、`POST /slice/start`、`POST /slice/wait`、`GET /plate/state` |
+| **项目与多色 OBJ 导入** | `POST /project/new`、`POST /project/load`（支持 `async: true`）、`GET /project/load_status`、`POST /project/load_obj_colored`、`POST /project/export_3mf` |
+| **对象、修改器与层高区间** | `GET /objects`（网格拓扑/MMU 面涂色/盘外标志）、`POST /object/delete`、`POST /object/set_extruder`、`POST /object/set_config`、`POST /object/set_transform`、`POST /object/add_instance`、`POST /object/add_primitive_volume`、`POST /object/set_volume_config`、`POST /object/set_layer_range` |
+| **参数、预设与耗材混色** | `POST /config/get`（支持 `all: true` 全量导出）、`POST /config/set`、`GET /presets/list`、`GET /presets/state`、`POST /presets/select`、`POST /presets/reset_dirty`、`GET /project/filaments`、`POST /filaments/set_count`（上限 128）、`POST /filaments/set_colors`、`POST /filaments/color_match` |
+| **打印板、自定义 G-code 与切片** | `GET /plates`（含 `locked`/`objects`/`wipe_tower`）、`POST /plate/add`、`POST /plate/delete`、`POST /plate/select`、`POST /plate/arrange`、`POST /plate/set_config`（支持 `locked`）、`GET/POST /plate/custom_gcode`、`POST /slice/start`、`POST /slice/wait`、`GET /plate/state` |
 | **校准模型与视角** | `POST /calib/pa`、`POST /calib/run`（`flowrate`/`temp`/`retraction`/`max_vol_speed`/`vfa`）、`GET /camera`、`POST /camera/set`、`POST /view/select` |
-| **通用 wx 控件与弹窗守护** | `GET /ui/tree`、`POST /ui/click`、`POST /ui/set_value`、`GET /ui/modals`、`POST /ui/dismiss_modal`、`POST /ui/auto_modal` |
+| **通用 wx 控件与弹窗守护** | `GET /ui/tree`、`POST /ui/click`、`POST /ui/set_value`（支持单选/下拉）、`GET /ui/modals`（返回交互 `widgets`）、`POST /ui/dismiss_modal`、`POST /ui/auto_modal`（支持 `log_only` 与过滤规则） |
 
 ## 项目进度与后续规划
 

@@ -2,6 +2,18 @@
 
 from .assembly_3mf import AssemblyPart, build_orca_3mf
 from .base import FixtureCache, GeneratedFixture, validate_mesh_file
+from .project_3mf_factory import (
+    InstanceSpec,
+    ObjectSpec,
+    PlateSpec,
+    VENDOR_PRESETS,
+    VolumeSpec,
+    build_corrupted_3mf,
+    build_project_3mf,
+    make_filament_slots,
+    make_row_mixed_definitions,
+    materialize_td_fixture,
+)
 from .recipes import (
     build_box,
     build_bridge_span,
@@ -24,9 +36,15 @@ __all__ = [
     "AssemblyPart",
     "FixtureCache",
     "GeneratedFixture",
+    "InstanceSpec",
+    "ObjectSpec",
+    "PlateSpec",
+    "VENDOR_PRESETS",
+    "VolumeSpec",
     "build_box",
     "build_bridge_span",
     "build_colored_obj_cube",
+    "build_corrupted_3mf",
     "build_counterbore_block",
     "build_cylinder_arc",
     "build_dirty_mesh",
@@ -35,10 +53,14 @@ __all__ = [
     "build_narrow_tube_with_step",
     "build_orca_3mf",
     "build_overhang_cantilever",
+    "build_project_3mf",
     "build_slotted_counterbore_block",
     "build_stepped_overhang_pedestal",
     "build_stepped_thin_wall",
     "build_sub_layer_sheet",
     "build_thin_counterbore_boss",
+    "make_filament_slots",
+    "make_row_mixed_definitions",
+    "materialize_td_fixture",
     "validate_mesh_file",
 ]

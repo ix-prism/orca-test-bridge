@@ -8,7 +8,7 @@ Standalone out-of-tree test automation middleware, headless CLI slicer harness, 
 
 1. **Layer 1 — Zero-UIA Algorithm & Semantic Verification (`desktop-cli` + `desktop-gui-bridge`)**:
    - **`desktop-cli` (`OrcaCliRunner`)**: Drives pure `libslic3r` slicing bugs headlessly (~2–5s/case) using isolated `--datadir`, recursive profile flattening, and native `.3mf` packages with embedded placeholder thumbnails (eliminating headless Session 0 OpenGL crashes).
-   - **`desktop-gui-bridge` (`OrcaBridgeClient`, 29 RPC endpoints)**: Zero-UIA in-process wxWidgets JSON-RPC server covering full `PresetBundle` configs, multi-slot filament colors & CIELAB color-mixing match, colored `.obj` import, modifiers/negative volumes/height ranges/instances, per-plate vase/by-object, custom per-layer G-code, calibration generators, live C++ log streaming, process memory telemetry, in-process `/ui/tree` control inspection, and a **Universal Modal Dialog Guard** (`/ui/modals`, `/ui/dismiss_modal`, `/ui/auto_modal`) that safely intercepts Spiral Mode and `"Transfer or discard changes"` popups.
+   - **`desktop-gui-bridge` (`OrcaBridgeClient`, 32 RPC endpoints)**: Zero-UIA in-process wxWidgets JSON-RPC server covering full `PresetBundle` configs (`all=true` full scope export), async project loading (`/project/load` `async=true` + `/project/load_status`), detailed printer/preset/dirty & mixed-filament state (`/presets/state`, `/project/filaments`, up to 128 filament slots), multi-slot filament colors & CIELAB color-mixing match, colored `.obj` import, object mesh topology & MMU face-painting hashes (`/objects`), plate lock/membership/wipe-tower state (`/plates`), modifiers/negative volumes/height ranges/instances, per-plate vase/by-object, custom per-layer G-code, calibration generators, live C++ log streaming, process memory telemetry, in-process `/ui/tree` control inspection, and a **Rule-Based Universal Modal Dialog Guard** (`/ui/modals` with interactive widgets, `/ui/dismiss_modal`, `/ui/auto_modal` with `log_only` & title/text filters).
    - **CLI-First → GUI Escalation Rule**: Bug reproduction starts in `desktop-cli` for 2–5s feedback; whenever CLI fails to reproduce (`PASS` / `NOT_TRIGGERED`), the runner escalates to `desktop-gui-bridge` to verify real GUI `Plater` / `PartPlate` / `Tab` / `NotificationManager` behavior and eliminate CLI-vs-GUI false negatives.
 2. **Layer 2 — Real User-Mode UI Click Verification (`UserModeUIDriver` / `uia_driver.py`)**:
    - Combines exact in-process wxWidgets `/ui/tree` screen coordinates, native Windows UIA probes, real OS `SendInput` mouse clicks, and a WebView2-proof `msg_webview_safe` mode (`ChildWindowFromPointEx` + `SendMessageTimeoutW` bypassing fullscreen transparent `Chrome_RenderWidgetHostHWND` overlays without stealing focus) to catch broken/unresponsive UI event wiring.
@@ -52,8 +52,9 @@ pip install -e ".[modeling,dev]"
 ### 3. Run offline self-tests & full 22-case live regression suite
 
 ```powershell
-# Offline core unit tests (gcode_analyzer, assembly_3mf, config_factory, modal/client mocks):
+# Offline core unit tests (gcode_analyzer, assembly_3mf, project_3mf_factory/verifier, config_factory, modal/client mocks):
 python python\tests\test_unit_core.py
+python python\tests\test_unit_project_3mf.py
 python python\tests\smoke_and_bugs.py --mock
 python python\tests\test_live_bugs.py --factory-only
 
@@ -69,25 +70,25 @@ python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<
 
 ## Components
 
-- **`cpp/` & `cmake/inject.cmake` & `patches/apply_hooks.py`**: Out-of-tree CMake `DEFER` injector, minimal `#ifdef ORCA_TEST_BRIDGE` hooks, 29-endpoint JSON-RPC server, and 250ms Universal Modal Dialog Guard.
-- **`python/orca_bridge/`**: `OrcaBridgeClient`, `OrcaSession` (isolated `--datadir`, 4-slot U1 `Snapmaker_Orca.conf` with MD5 footer, graceful `PostMessageW(WM_CLOSE)` shutdown protecting shared Sentry Crashpad DB), `OrcaCliRunner`, `UserModeUIDriver` (`uia_driver.py`, with `os_sendinput` & WebView2-proof `msg_webview_safe`), and `desktop_helper.py`.
+- **`cpp/` & `cmake/inject.cmake` & `patches/apply_hooks.py`**: Out-of-tree CMake `DEFER` injector, minimal `#ifdef ORCA_TEST_BRIDGE` hooks, 32-endpoint JSON-RPC server (async project load, full-config export, mixed-filament & printer preset introspection, mesh/MMU-painting & plate-lock inspection), and 250ms Rule-Based Universal Modal Dialog Guard.
+- **`python/orca_bridge/`**: `OrcaBridgeClient`, `OrcaSession` (isolated or reusable `--datadir`, U1 / non-U1 / inactive-U1 preset seeds, graceful `PostMessageW(WM_CLOSE)` shutdown), `project_3mf_verifier.py` (3MF structure/mesh/painting fidelity, 221-key process whitelist diff, read-only source & round-trip idempotency), `OrcaCliRunner`, `UserModeUIDriver` (`uia_driver.py`), and `desktop_helper.py`.
 - **`python/gcode_analyzer/`**: Modal G-code parser (`G0/G1/G2/G3`, `G10/G11`, `M73`, `M106 P3`, `G90/G91`, `M82/M83`, `G92`), role/toolchange stats, skirt/support-Z/ironing/vase/scarf/wipe-tower-L1-gap/M73-drift/bridge-anchoring/TPMS-fragmentation checks, prime-tower bounds, and timestamp-free `semantic_fingerprint()`.
-- **`python/model_factory/`**: Hybrid `build123d` (OCCT) + `trimesh` + `manifold3d` + `numpy` 13-recipe library (`build_box`, `build_multi_cube_grid`, `build_overhang_cantilever`, `build_bridge_span`, `build_stepped_thin_wall`, `build_cylinder_arc`, `build_dirty_mesh`, `build_sub_layer_sheet`, `build_counterbore_block`, `build_slotted_counterbore_block`, `build_stepped_overhang_pedestal`, `build_island_and_narrow_wall`, `build_colored_obj_cube`) + native `.3mf` assembly builder (`assembly_3mf.py`) with SHA-256 cache.
+- **`python/model_factory/`**: Hybrid `build123d` (OCCT) + `trimesh` + `manifold3d` + `numpy` 15-recipe library + native `.3mf` assembly builder (`assembly_3mf.py`) + multi-vendor 3MF project synthesizer (`project_3mf_factory.py`, covering BambuStudio / OrcaSlicer / Creality_Print / Snapmaker_Orca / Unknown / conflicting / legacy / corrupted / 65-slot / multi-plate / locked / MMU-painted `TD-01`–`TD-21` fixtures) with SHA-256 cache.
 - **`python/config_factory/`**: Unified 4-layer `CaseOverrides` (`printer` / `print` / `filaments` / `objects`), source-confirmed parameter dependency preflight validator (`preflight_check_overrides`), recursive `inherits` profile flattener (BOM-safe, distinct multi-slot filament identities), and `.gcode.3mf` effective-config verifier.
 - **`cases/feishu_pending16/`**: Self-contained per-bug reproduction library (16 folders, each with `README.md`, `result.json`, and ready-to-slice `inputs/*.stl|*.3mf`; see [SUMMARY.md](cases/feishu_pending16/SUMMARY.md)).
 - **`scripts/`**: `build_test_pack.ps1` (isolated worktree builder + `-FastDllOnly`) & `run_interactive_session.ps1` (remote SSH → Console Session 1 runner).
 
-## RPC Endpoints (29 Total)
+## RPC Endpoints (32 Total)
 
 | Category | Endpoints |
 |---|---|
 | **Lifecycle & Telemetry** | `GET /health`, `GET /process/metrics`, `GET /logs`, `POST /logs/level`, `GET /notifications` |
-| **Projects & Colored OBJ** | `POST /project/new`, `POST /project/load`, `POST /project/load_obj_colored`, `POST /project/export_3mf` |
-| **Objects, Modifiers & Ranges** | `GET /objects`, `POST /object/delete`, `POST /object/set_extruder`, `POST /object/set_config`, `POST /object/set_transform`, `POST /object/add_instance`, `POST /object/add_primitive_volume`, `POST /object/set_volume_config`, `POST /object/set_layer_range` |
-| **Configs, Presets & Colors** | `POST /config/get` (`scope="full"`), `POST /config/set`, `GET /presets/list`, `POST /presets/select`, `POST /presets/reset_dirty`, `POST /filaments/set_count`, `POST /filaments/set_colors`, `POST /filaments/color_match` |
-| **Plates, Custom G-code & Slicing** | `GET /plates`, `POST /plate/add`, `POST /plate/delete`, `POST /plate/select`, `POST /plate/arrange`, `POST /plate/set_config`, `GET/POST /plate/custom_gcode`, `POST /slice/start`, `POST /slice/wait`, `GET /plate/state` |
+| **Projects & Colored OBJ** | `POST /project/new`, `POST /project/load` (`async: true`), `GET /project/load_status`, `POST /project/load_obj_colored`, `POST /project/export_3mf` |
+| **Objects, Modifiers & Ranges** | `GET /objects` (mesh/MMU painting/off-plate), `POST /object/delete`, `POST /object/set_extruder`, `POST /object/set_config`, `POST /object/set_transform`, `POST /object/add_instance`, `POST /object/add_primitive_volume`, `POST /object/set_volume_config`, `POST /object/set_layer_range` |
+| **Configs, Presets & Filaments** | `POST /config/get` (`all: true` / `scope="full"`), `POST /config/set`, `GET /presets/list`, `GET /presets/state`, `POST /presets/select`, `POST /presets/reset_dirty`, `GET /project/filaments`, `POST /filaments/set_count` (up to 128), `POST /filaments/set_colors`, `POST /filaments/color_match` |
+| **Plates, Custom G-code & Slicing** | `GET /plates` (`locked`/`objects`/`wipe_tower`), `POST /plate/add`, `POST /plate/delete`, `POST /plate/select`, `POST /plate/arrange`, `POST /plate/set_config` (`locked`), `GET/POST /plate/custom_gcode`, `POST /slice/start`, `POST /slice/wait`, `GET /plate/state` |
 | **Calibration & Viewport** | `POST /calib/pa`, `POST /calib/run` (`flowrate`/`temp`/`retraction`/`max_vol_speed`/`vfa`), `GET /camera`, `POST /camera/set`, `POST /view/select` |
-| **Universal wx UI & Modal Guard** | `GET /ui/tree`, `POST /ui/click`, `POST /ui/set_value`, `GET /ui/modals`, `POST /ui/dismiss_modal`, `POST /ui/auto_modal` |
+| **Universal wx UI & Modal Guard** | `GET /ui/tree`, `POST /ui/click`, `POST /ui/set_value` (`wxRadioButton`/`wxComboBox`), `GET /ui/modals` (interactive `widgets`), `POST /ui/dismiss_modal`, `POST /ui/auto_modal` (`log_only` & filters) |
 
 ## Roadmap & Current Progress
 

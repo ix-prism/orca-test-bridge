@@ -55,13 +55,17 @@ flowchart TD
 ### 核心模块清单
 
 - **零侵入注入构建**：`cmake/inject.cmake` + `patches/apply_hooks.py`（约 40 行 `#ifdef ORCA_TEST_BRIDGE` 锚点）+ `scripts/build_test_pack.ps1`（隔离 `git worktree` + `-FastDllOnly` 45s 快速部署）。
-- **29 个零 UIA RPC 接口（`cpp/src/BridgeServer.cpp`）**：
-  - 生命周期与遥测：`/health`、`/process/metrics`、`/logs`、`/logs/level`、`/notifications`
-  - 项目与多色 OBJ：`/project/new`、`/project/load`、`/project/load_obj_colored`（CIELAB 自动匹配，绕过弹窗）、`/project/export_3mf`
-  - 对象与修改器：`/objects`、`/object/delete`、`/object/set_extruder`、`/object/set_config`、`/object/set_transform`、`/object/add_instance`、`/object/add_primitive_volume`、`/object/set_volume_config`、`/object/set_layer_range`
-  - 配置/预设/颜色：`/config/get`（`scope="full"`）、`/config/set`、`/presets/list`、`/presets/select`、`/presets/reset_dirty`、`/filaments/set_count`、`/filaments/set_colors`、`/filaments/color_match`
-  - 打印板/自定义 G-code/切片/校准/视角：`/plates`、`/plate/add`、`/plate/delete`、`/plate/select`、`/plate/arrange`、`/plate/set_config`、`/plate/custom_gcode`、`/slice/start`、`/slice/wait`、`/plate/state`、`/calib/pa`、`/calib/run`、`/camera`、`/camera/set`、`/view/select`
-  - 通用 wx 控件与弹窗守护：`/ui/tree`、`/ui/click`、`/ui/set_value`、`/ui/modals`、`/ui/dismiss_modal`、`/ui/auto_modal`（自动处理螺旋模式确认、参数迁移 `Transfer or discard changes` / `Unsaved Changes` 等弹窗）
+- **32 个零 UIA RPC 接口（`cpp/src/BridgeServer.cpp`）**：
+  - 生命周期与遥测：`/health`（含 `loading`/`load_generation`/`project_dirty`）、`/process/metrics`、`/logs`、`/logs/level`、`/notifications`
+  - 项目与多色 OBJ：`/project/new`、`/project/load`（支持 `async: true` 异步投递防弹窗阻塞）、`/project/load_status`、`/project/load_obj_colored`（CIELAB 自动匹配，绕过弹窗）、`/project/export_3mf`
+  - 对象与修改器：`/objects`（含顶点数/三角面数/MMU 面涂色哈希/`volume_matrix`/`off_plate`）、`/object/delete`、`/object/set_extruder`、`/object/set_config`、`/object/set_transform`、`/object/add_instance`、`/object/add_primitive_volume`、`/object/set_volume_config`、`/object/set_layer_range`
+  - 配置/预设/耗材与混色：`/config/get`（支持 `all: true` 全量导出供 221 项工艺白名单 diff）、`/config/set`、`/presets/list`、`/presets/state`（设备列表/U1 去重/dirty/喷嘴/构建体积）、`/presets/select`、`/presets/reset_dirty`、`/project/filaments`（物理槽位 + `mixed_filament_definitions` 混色配方）、`/filaments/set_count`（上限放宽至 128）、`/filaments/set_colors`、`/filaments/color_match`
+  - 打印板/自定义 G-code/切片/校准/视角：`/plates`（含 `locked`/`empty`/`objects`/`plate_extruders`/`wipe_tower`）、`/plate/add`、`/plate/delete`、`/plate/select`、`/plate/arrange`、`/plate/set_config`（支持 `locked`）、`/plate/custom_gcode`、`/slice/start`、`/slice/wait`、`/plate/state`、`/calib/pa`、`/calib/run`、`/camera`、`/camera/set`、`/view/select`
+  - 通用 wx 控件与规则化弹窗守护：`/ui/tree`、`/ui/click`、`/ui/set_value`（支持 `wxRadioButton`/`wxComboBox`）、`/ui/modals`（返回交互 `widgets`）、`/ui/dismiss_modal`、`/ui/auto_modal`（支持 `log_only` 与 `title_contains`/`text_contains` 过滤）
+- **U1 3MF 转换专项工具链（已实机冒烟通过）**：
+  - `python/model_factory/project_3mf_factory.py`：覆盖 `TD-01`–`TD-21` 的多厂商 3MF 合成器（BambuStudio / OrcaSlicer 前缀与仅元数据 / Creality_Print / Snapmaker_Orca / `<2.3.6` / Unknown / 冲突来源 / 损坏与伪造文件 / 64–65 槽位 / 行式混色 / 多盘世界坐标排版 / 空盘 / 中文盘名 / 锁定盘 / MMU 面涂色）；
+  - `python/orca_bridge/project_3mf_verifier.py`：面向导出 `.3mf` 的白盒校验器（ZIP/XML/层级/网格拓扑与面涂色保真、221 项工艺白名单 `modified`/`system`/`full` diff 与白名单外零污染检查、只读源文件未改动与保存回读往返幂等校验）；
+  - `OrcaSession` 预设种子与持久化复用：`build_non_u1_conf()`、`build_u1_inactive_conf()` 及 `reuse_datadir` 支持跨重启验证。
 - **11 类参数化模型工厂（`python/model_factory/`）**：`build_box`、`build_multi_cube_grid`、`build_overhang_cantilever`、`build_bridge_span`、`build_stepped_thin_wall`、`build_cylinder_arc`、`build_dirty_mesh`、`build_sub_layer_sheet`、`build_counterbore_block`、`build_stepped_overhang_pedestal`、`build_colored_obj_cube` + 原生 `.3mf` 装配器 `assembly_3mf.py`（带 SHA-256 缓存及水密/贴底预检）。
 - **4 层配置工厂（`python/config_factory/`）**：统一 `CaseOverrides`（机器 / 工艺 / 多槽位耗材 / 单物体），支持 UTF-8 BOM 与递归 `inherits` 展开、`.gcode.3mf` 生效配置回读，以及**源码确认的参数依赖预检器**（`preflight_check_overrides`，提前拦截 `layer_height > nozzle_diameter`、固件回抽与 `wipe` 冲突、单喷头擦料塔与 `ooze_prevention` 冲突、枚举拼写错误等 11 类非法组合）。
 - **CLI 优先 + 未复现自动升维 GUI 规则**：缺陷复现默认先跑 `desktop-cli`（2–5 秒快速出结果）；凡 CLI 未复现（`PASS` / `NOT_TRIGGERED`）的用例，自动升维通过 `desktop-gui-bridge` 再跑一遍真实 GUI 链路并双口径留证，彻底杜绝 CLI 与用户实际 GUI 行为分叉导致的漏报。

@@ -73,6 +73,86 @@ DEFAULT_U1_CONF = {
 }
 
 
+def build_non_u1_conf(
+    *,
+    vendor: str = "Snapmaker",
+    model: str = "Snapmaker J1",
+    machine: str = "Snapmaker J1 (0.4 nozzle)",
+    process: str = "0.20mm Standard @Snapmaker J1 (0.4 nozzle)",
+    filament: str = "Snapmaker PLA @Snapmaker J1 (0.4 nozzle)",
+    nozzle_diameter: str = "0.4",
+    overrides: dict | None = None,
+) -> dict:
+    """Build a Snapmaker_Orca.conf preset seed with NO Snapmaker U1 installed (cases #04, #15)."""
+    conf = OrcaSession._deep_merge(
+        DEFAULT_U1_CONF,
+        {
+            "filaments": [filament],
+            "models": [{"model": model, "nozzle_diameter": nozzle_diameter, "vendor": vendor}],
+            "orca_presets": [
+                {
+                    "curr_bed_type": "4",
+                    "filament": filament,
+                    "filament_colors": "#FF8000",
+                    "filament_colour_mode": "0",
+                    "filament_multi_colors": "#FF8000",
+                    "machine": machine,
+                    "process": process,
+                }
+            ],
+            "presets": {
+                "filaments": None,
+                "machine": machine,
+            },
+        },
+    )
+    return OrcaSession._deep_merge(conf, overrides) if overrides else conf
+
+
+def build_u1_inactive_conf(
+    *,
+    active_vendor: str = "Snapmaker",
+    active_model: str = "Snapmaker J1",
+    active_machine: str = "Snapmaker J1 (0.4 nozzle)",
+    active_process: str = "0.20mm Standard @Snapmaker J1 (0.4 nozzle)",
+    active_filament: str = "Snapmaker PLA @Snapmaker J1 (0.4 nozzle)",
+    overrides: dict | None = None,
+) -> dict:
+    """Build a Snapmaker_Orca.conf seed where U1 exists in models list, but another printer is active (case #15)."""
+    conf = OrcaSession._deep_merge(
+        DEFAULT_U1_CONF,
+        {
+            "filaments": [
+                active_filament,
+                "Generic PLA @U1 0.2 nozzle",
+                "Generic PLA @U1 0.4 nozzle",
+                "Generic PLA @U1 0.6 nozzle",
+                "Generic PLA @U1 0.8 nozzle",
+            ],
+            "models": [
+                {"model": active_model, "nozzle_diameter": "0.4", "vendor": active_vendor},
+                {"model": "Snapmaker U1", "nozzle_diameter": "0.2;0.4;0.6;0.8", "vendor": "Snapmaker"},
+            ],
+            "orca_presets": [
+                {
+                    "curr_bed_type": "4",
+                    "filament": active_filament,
+                    "filament_colors": "#FF8000",
+                    "filament_colour_mode": "0",
+                    "filament_multi_colors": "#FF8000",
+                    "machine": active_machine,
+                    "process": active_process,
+                }
+            ],
+            "presets": {
+                "filaments": None,
+                "machine": active_machine,
+            },
+        },
+    )
+    return OrcaSession._deep_merge(conf, overrides) if overrides else conf
+
+
 def pick_free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -92,15 +172,19 @@ class OrcaSession:
         auto_seed_u1: bool = True,
         keep_datadir: bool = False,
         conf_overrides: dict | None = None,
+        reuse_datadir: str | pathlib.Path | None = None,
+        base_conf: dict | None = None,
     ) -> None:
         self.exe_path = pathlib.Path(exe_path)
         self.seed_datadir = pathlib.Path(seed_datadir) if seed_datadir else None
+        self.reuse_datadir = pathlib.Path(reuse_datadir) if reuse_datadir else None
         self.extra_args = list(extra_args)
         self.startup_timeout = startup_timeout
         self.settle_seconds = settle_seconds
         self.auto_seed_u1 = auto_seed_u1
-        self.keep_datadir = keep_datadir
+        self.keep_datadir = keep_datadir or (self.reuse_datadir is not None)
         self.conf_overrides = conf_overrides
+        self.base_conf = base_conf
 
         self.port: int = 0
         self.token: str = ""
@@ -127,13 +211,21 @@ class OrcaSession:
 
         self.port = pick_free_port()
         self.token = secrets.token_hex(16)
-        self.datadir = pathlib.Path(tempfile.mkdtemp(prefix="orca_bridge_profile_"))
+        if self.reuse_datadir is not None:
+            self.reuse_datadir.mkdir(parents=True, exist_ok=True)
+            self.datadir = self.reuse_datadir
+        else:
+            self.datadir = pathlib.Path(tempfile.mkdtemp(prefix="orca_bridge_profile_"))
 
-        if self.seed_datadir and self.seed_datadir.is_dir():
+        conf_path = self.datadir / "Snapmaker_Orca.conf"
+        if self.reuse_datadir is not None and conf_path.is_file():
+            # Preserve persisted state across restarts (e.g., case #16 U1 user-mod persistence)
+            pass
+        elif self.seed_datadir and self.seed_datadir.is_dir():
             shutil.copytree(self.seed_datadir, self.datadir, dirs_exist_ok=True)
-        elif self.auto_seed_u1:
-            conf_path = self.datadir / "Snapmaker_Orca.conf"
-            conf_data = self._deep_merge(DEFAULT_U1_CONF, self.conf_overrides) if self.conf_overrides else DEFAULT_U1_CONF
+        elif self.base_conf is not None or self.auto_seed_u1:
+            root_conf = self.base_conf if self.base_conf is not None else DEFAULT_U1_CONF
+            conf_data = self._deep_merge(root_conf, self.conf_overrides) if self.conf_overrides else root_conf
             body = json.dumps(conf_data, indent=4)
             # AppConfig::load() slices substr(last_pos + 2) expecting a newline + MD5 footer after '}'
             md5_hex = hashlib.md5(body.encode("utf-8")).hexdigest().upper()
