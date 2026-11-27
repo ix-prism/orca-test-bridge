@@ -123,15 +123,15 @@ BUG_SPECS: dict[str, dict[str, Any]] = {
         ],
     },
     "M-312": {
-        "title": "独立支撑换层时相邻支撑层同 XY 边界引发错 Z 挤出",
+        "title": "独立支撑 + 避免穿越外墙(reduce_crossing_wall=1)在同XY换层处漏发抬Z导致整层错Z挤出",
         "pr": "PR #13327, #13460",
         "lane": "desktop-cli",
-        "source_anchor": "src/libslic3r/GCode.cpp:7930, :8864 & GCodeWriter.cpp:606",
-        "bug_desc": "复核普通支撑 + 独立支撑层高 + Z-hop / 避免穿越外墙边界下，支撑层首次挤出的实际物理 Z 是否与计划层 Z 一致，并检测是否命中相邻支撑层同 XY 衔接条件。",
+        "source_anchor": "src/libslic3r/GCode.cpp:7932-7941 (提前清 m_need_change_layer_lift_z) & :8806, :8856",
+        "bug_desc": "开启普通 snug 支撑 + 独立支撑层高（0.16 顶距）+ 避免穿越外墙（`reduce_crossing_wall=1`）且关擦拭（`wipe=0`）、关抬升（`z_hop=0`）时，相邻支撑层起止 XY 严格重合触发 `travel.size()<2` 跳过 `travel_to_xyz`，随后 `GCode.cpp:7936` 提前清空 `m_need_change_layer_lift_z`，导致下一支撑层未发 `G1 Z` 而直接在旧层高错 Z 挤出。",
         "repro_steps": [
-            "导入 `inputs/` 中的阶梯悬垂底座模型。",
-            "开启 `enable_support = 1`、`independent_support_layer_height = 1`、`avoid_crossing_perimeters = 1`、`support_on_build_plate_only = 0`。",
-            "切片后重放 G90/G91/Z-hop，逐条核对所有 Support/Support interface 挤出段的物理 Z 与计划 Z 偏差。",
+            "导入 `inputs/Stanford_Bunny.3mf`（上游 PR #13327 复现模型）。",
+            "在 Snapmaker U1 配置下设置 `enable_support=1`、`support_type=normal(auto)`、`support_style=snug`、`independent_support_layer_height=1`、`support_top_z_distance=0.16`、`z_hop=0`、`wipe=0`、`retract_when_changing_layer=1`。",
+            "对比 `reduce_crossing_wall=1`（实验组）与 `0`（对照组）切片结果中所有支撑挤出段的物理 Z 与计划 Z（`;Z:`）偏差。",
         ],
     },
     "M-313": {
@@ -644,59 +644,116 @@ def run_cli_pending_cases(
             named_outs,
         )
 
-    # 4. M-312 (PR #13327, #13460): Support first-extrusion Z consistency + same-XY transition coverage
+    # 4. M-312 (PR #13327, #13460): Independent support + reduce_crossing_wall=1 wrong-Z extrusion at same-XY layer change
     def case_m312(cdir: pathlib.Path, work: pathlib.Path):
-        ped = build_stepped_overhang_pedestal(cache_dir=cache_dir)
-        r = runner.slice(
-            ped.path,
-            CaseOverrides(
-                print={
-                    "enable_support": "1",
-                    "support_type": "normal(auto)",
-                    "support_on_build_plate_only": "0",
-                    "independent_support_layer_height": "1",
-                    "support_top_z_distance": "0.16",
-                    "avoid_crossing_perimeters": "1",
-                }
-            ),
-            expected_config={"enable_support": "1", "independent_support_layer_height": "1"},
-            out_dir=work / "m312_run",
-        )
-        g = r.first_plate
-        sup_chk = g.check_support_z_consistency(tol_mm=0.05) if g else {"checked": 0}
-        # Also detect whether any adjacent support layers shared the exact same XY endpoint (<0.05 mm)
-        same_xy_transitions = 0
-        if g:
-            sup_by_ly: dict[int, list] = {}
-            for s in g.extrusion_segments(role_prefix="Support"):
-                sup_by_ly.setdefault(s.layer_idx, []).append(s)
-            lys = sorted(sup_by_ly)
-            for i in range(1, len(lys)):
-                prev_last = sup_by_ly[lys[i - 1]][-1]
-                cur_first = sup_by_ly[lys[i]][0]
-                if math.hypot(cur_first.x0 - prev_last.x1, cur_first.y0 - prev_last.y1) < 0.05:
-                    same_xy_transitions += 1
-        if r.exit_code != 0:
+        import xml.etree.ElementTree as ET
+        import zipfile
+        import numpy as np
+        import trimesh
+
+        # Locate Stanford_Bunny.3mf fixture (from cases_mirror_dir or repo cases/)
+        bunny_candidates = [
+            (cases_mirror_dir / "M-312" / "inputs" / "Stanford_Bunny.3mf") if cases_mirror_dir else None,
+            REPO_PYTHON.parent / "cases" / "feishu_pending16" / "M-312" / "inputs" / "Stanford_Bunny.3mf",
+        ]
+        bunny_3mf = next((p for p in bunny_candidates if p and p.is_file()), None)
+        if bunny_3mf is not None:
+            verts, faces = [], []
+            with zipfile.ZipFile(bunny_3mf) as zf:
+                for name in zf.namelist():
+                    if name.endswith(".model"):
+                        root = ET.fromstring(zf.read(name))
+                        for mesh_el in root.iter():
+                            if mesh_el.tag.endswith("}mesh") or mesh_el.tag == "mesh":
+                                v_off = len(verts)
+                                for el in mesh_el.iter():
+                                    if el.tag.endswith("}vertex") or el.tag == "vertex":
+                                        verts.append([float(el.attrib["x"]), float(el.attrib["y"]), float(el.attrib["z"])])
+                                    elif el.tag.endswith("}triangle") or el.tag == "triangle":
+                                        faces.append([v_off + int(el.attrib["v1"]), v_off + int(el.attrib["v2"]), v_off + int(el.attrib["v3"])])
+            mesh = trimesh.Trimesh(vertices=np.array(verts), faces=np.array(faces), process=False)
+            mesh.apply_translation([0.0, 0.0, -float(mesh.bounds[0][2])])
+            target_stl = work / "stanford_bunny.stl"
+            mesh.export(str(target_stl))
+            input_files = [bunny_3mf]
+        else:
+            ped = build_stepped_overhang_pedestal(cache_dir=cache_dir)
+            target_stl = ped.path
+            input_files = [ped.path]
+
+        def _run_m312(rcw: str, sub: str):
+            r = runner.slice(
+                target_stl,
+                CaseOverrides(
+                    printer={
+                        "z_hop": ["0", "0", "0", "0"],
+                        "z_hop_types": ["Normal Lift", "Normal Lift", "Normal Lift", "Normal Lift"],
+                        "wipe": ["0", "0", "0", "0"],
+                        "retract_when_changing_layer": ["1", "1", "1", "1"],
+                    },
+                    print={
+                        "enable_support": "1",
+                        "support_type": "normal(auto)",
+                        "support_style": "snug",
+                        "independent_support_layer_height": "1",
+                        "support_top_z_distance": "0.16",
+                        "support_bottom_z_distance": "0.16",
+                        "reduce_crossing_wall": rcw,
+                        "layer_height": "0.2",
+                        "initial_layer_print_height": "0.2",
+                    },
+                ),
+                expected_config={"enable_support": "1", "independent_support_layer_height": "1", "reduce_crossing_wall": rcw},
+                out_dir=work / sub,
+            )
+            g = r.first_plate
+            sup_chk = g.check_support_z_consistency(tol_mm=0.05) if g else {"checked": 0, "mismatch_count": 0}
+            all_mm = [
+                {"layer_idx": s.layer_idx, "role": s.role, "actual_z": round(s.z, 3), "planned_z": round(s.planned_z, 3), "line_no": s.line_no}
+                for s in (g.extrusion_segments() if g else [])
+                if s.planned_z is not None and abs(s.z - s.planned_z) > 0.05
+            ]
+            same_xy = 0
+            if g:
+                sup_by_ly: dict[int, list] = {}
+                for s in g.extrusion_segments(role_prefix="Support"):
+                    sup_by_ly.setdefault(s.layer_idx, []).append(s)
+                lys = sorted(sup_by_ly)
+                for i in range(1, len(lys)):
+                    if math.hypot(sup_by_ly[lys[i]][0].x0 - sup_by_ly[lys[i - 1]][-1].x1, sup_by_ly[lys[i]][0].y0 - sup_by_ly[lys[i - 1]][-1].y1) < 0.05:
+                        same_xy += 1
+            return r, {
+                "exit_code": r.exit_code,
+                "support_z_checked": sup_chk.get("checked", 0),
+                "wrong_z_total_segments": len(all_mm),
+                "wrong_z_layers": sorted({x["layer_idx"] for x in all_mm}),
+                "wrong_z_sample": all_mm[:6],
+                "same_xy_layer_transitions": same_xy,
+            }
+
+        r_on, m_on = _run_m312("1", "u1_rcw1_wipe0")
+        r_off, m_off = _run_m312("0", "u1_rcw0_wipe0_ctrl")
+        if r_on.exit_code != 0 or r_off.exit_code != 0:
             verdict = "FAIL"
-        elif sup_chk.get("mismatch_count", 0) > 0:
+        elif m_on["wrong_z_total_segments"] > 0:
             verdict = "REPRODUCED"
-        elif sup_chk.get("checked", 0) == 0:
+        elif m_on["support_z_checked"] == 0:
             verdict = "NOT_TRIGGERED"
         else:
             verdict = "PASS"
         named_outs: list[pathlib.Path] = []
-        if r.output_3mf and r.output_3mf.is_file():
-            dst = work / "m312_support_z.gcode.3mf"
-            shutil.copy2(r.output_3mf, dst)
-            named_outs.append(dst)
+        for src, nm in ((r_on.output_3mf, "m312_u1_rcw1_wipe0.gcode.3mf"), (r_off.output_3mf, "m312_u1_rcw0_ctrl.gcode.3mf")):
+            if src and src.is_file():
+                dst = work / nm
+                shutil.copy2(src, dst)
+                named_outs.append(dst)
         return (
             {
-                "support_z_check": sup_chk,
-                "same_xy_layer_transitions": same_xy_transitions,
-                "note": "Normal paths pass Z consistency; same_xy_layer_transitions==0 indicates exact-XY boundary requires Catch2 unit geometry if testing pre-fix regression.",
+                "u1_rcw1_wipe0_exp": m_on,
+                "u1_rcw0_wipe0_ctrl": m_off,
                 "verdict": verdict,
             },
-            [ped.path],
+            input_files,
             named_outs,
         )
 

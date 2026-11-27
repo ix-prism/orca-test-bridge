@@ -96,12 +96,13 @@ flowchart TD
 
 ### 3. 飞书「02 待核实」全部 16 条算法 Bug 清零汇总（[cases/feishu_pending16/SUMMARY.md](cases/feishu_pending16/SUMMARY.md)）
 
-> 已为全部 16 条用例生成独立自包含目录 `cases/feishu_pending16/<BUG_ID>/`（均含 `README.md` 缺陷与复现说明、`result.json` 实测指标、`inputs/` 原始 `.stl`/`.3mf` 模型），经二次源码精准复测与 **CLI 未复现自动升维 GUI 规则** 执行后，总计 **14 条实锤 `REPRODUCED`（源码复核确认的 12 条代码缺口 12/12 全部实锤复现）、2 条 `PASS`（均完成 GUI 实机复核）、0 `ERROR`、0 `NOT_TRIGGERED`**：
-> - **实锤复现（14 条）**：
+> 已为全部 16 条用例生成独立自包含目录 `cases/feishu_pending16/<BUG_ID>/`（均含 `README.md` 缺陷与复现说明、`result.json` 实测指标、`inputs/` 原始 `.stl`/`.3mf` 模型），经二次源码精准复测与社区模型补充后，总计 **15 条实锤 `REPRODUCED`、1 条 `PASS`（源码证实不适用 2.4.2）、0 `ERROR`、0 `NOT_TRIGGERED`**：
+> - **实锤复现（15 条）**：
 >   - `M-254`（`precise_z_height=1` + `enable_prime_tower=1` 缺 `Print::validate` 警告）
 >   - `M-288`（180% 冲刷间距 CLI `0.200 mm` / GUI `0.100 mm` 段间缝隙 vs 100% `0.000 mm`）
 >   - `M-307`（CLI + GUI 固件回抽 `G10/G11` + 圆弧导致 `M73` 跳过 `P96..P99` 直接 `P95→P100`）
 >   - `M-309`（`independent_support_layer_height=1` + `skirt_type=perobject` + `0.16` 顶距导致挡风盾 126 层出现 39 种异常层厚 vs 关独立支撑 79 层纯 `0.20 mm`）
+>   - `M-312`（社区 `Stanford_Bunny.3mf` 在 U1 设 `reduce_crossing_wall=1` + `wipe=0` + `z_hop=0` + `snug` + 独立支撑层高，第 `64/74/547` 层共复现 **`724` 条错 Z 支撑挤出段**，如第 64 层计划 `6.56 mm` 却未发 `G1 Z` 直接在 `6.44 mm` 挤出；`reduce_crossing_wall=0` 对照组 `0` 条错 Z）
 >   - `M-313`（GUI 4 路对照：关闭 GPU 加速走旧 CPU `load_toolpaths` 时 `erCustom` `G2` 越界圆弧误触发 `toolpath_outside=true` 与越界红条报错，而同配置 `erCustom` `G1` 直线及 GPU `load_toolpaths_gpu` 均为 `false`）
 >   - `M-322`（`partiallybridge` 在 2 圈墙薄壁沉孔柱 `Z=5.20` 外墙被啃断 `37.56→21.65 mm`、内墙清零 `35.09→0.00 mm`，且标准圆形沉孔出现 `r=-3.311 mm` 浮空桥接端点）
 >   - `M-324`（`sacrificiallayer` 在 2 圈墙薄壁沉孔柱 `Z=5.20` 吞掉整个外轮廓，外墙与内墙均清零 `0 moves / 0.00 mm`，对照组 `none` 为 `65/65 moves`）
@@ -112,9 +113,8 @@ flowchart TD
 >   - `V25-268`（Hilbert 内部桥接端点 `57.28%` 未锚定下层稀疏填充，中位距离 `0.78 mm` vs `grid` `0.41 mm`）
 >   - `V25-293`（GUI 未使用 2 号喷头 `max_layer_height=0.16` 误触发擦料塔红条报错）
 >   - `V25-300`（TPMS-FK `337` 折线 / `305` 断口 / `10` 边界近重合端点未缝合 vs `gyroid` `108/0`）
-> - **实机确认通过（2 条，均经 GUI Bridge 实机复核，与源码复核结论一致）**：
->   - `M-284`（GUI 12 组合 PA 校准图案生成与切片稳定；源码确认 `calib.cpp:801` + `GCodeWriter.cpp:44` 已覆盖主风险）
->   - `M-312`（CLI `1,234/1,234` + `--escalate-gui-on-no-repro` 自动升维 GUI Bridge `1,234/1,234` 支撑层 Z 误差均为 `0`；源码确认普通路径已传递 `force_z`）
+> - **源码证实不适用且实机通过（1 条）**：
+>   - `M-284`（GUI 12 组合 PA 校准切片稳定；对照上游 PR `#12406` 补丁证实原崩溃源自上游新增的 `m_filament_extruders` / `m_curr_filament_extruder` 指针缓存未清空，2.4.2 并未引入该缓存结构且 `GCodeWriter.cpp:47` 已清空 `m_extruder=nullptr`，属不受影响）
 
 ---
 

@@ -1,8 +1,8 @@
 # 飞书「02 待核实」16 条算法 Bug 自动化实机验证总览
 
-- **执行时间**：`2026-11-27 11:55:11`
+- **执行时间**：`2026-11-27 15:34:08`
 - **被测构建**：`~/orca-test-bridge/.work/pack-bd7057ce76-Release/snapmaker-orca.exe`
-- **总用例数**：`16`（REPRODUCED: `14` / PASS: `2` / NOT_TRIGGERED: `0` / FAIL/ERROR: `0`）
+- **总用例数**：`16`（REPRODUCED: `15` / PASS: `1` / NOT_TRIGGERED: `0` / FAIL/ERROR: `0`）
 
 | 编号 | 上游 PR | 通道 | 判定 | 耗时 (ms) | 专用案例目录 |
 |---|---|---|---|---|---|
@@ -11,7 +11,7 @@
 | **M-288** | PR #12491 | `desktop-cli + desktop-gui-bridge` | **`REPRODUCED`** | 5233.7 | [M-288/README.md](M-288/README.md) |
 | **M-307** | PR #12888 | `desktop-cli + desktop-gui-bridge` | **`REPRODUCED`** | 5605.2 | [M-307/README.md](M-307/README.md) |
 | **M-309** | PR #12937 | `desktop-cli` | **`REPRODUCED`** | 5308.9 | [M-309/README.md](M-309/README.md) |
-| **M-312** | PR #13327, #13460 | `desktop-cli + desktop-gui-bridge` | **`PASS`** | 7048.5 | [M-312/README.md](M-312/README.md) |
+| **M-312** | PR #13327, #13460 | `desktop-cli` | **`REPRODUCED`** | 49058.5 | [M-312/README.md](M-312/README.md) |
 | **M-313** | PR #13179 | `desktop-gui-bridge` | **`REPRODUCED`** | 60360.6 | [M-313/README.md](M-313/README.md) |
 | **M-322** | PR #13052 | `desktop-cli` | **`REPRODUCED`** | 8152.3 | [M-322/README.md](M-322/README.md) |
 | **M-324** | PR #13018 | `desktop-cli` | **`REPRODUCED`** | 5435.0 | [M-324/README.md](M-324/README.md) |
