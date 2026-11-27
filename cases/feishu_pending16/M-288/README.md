@@ -19,8 +19,14 @@
 
 ### 产物与证据（`outputs/` 与 `result.json`）
 - `result.json`（完整结构化实测指标、配置回读与触发证明）
-- `outputs/m288_spacing180.gcode.3mf`
+- `outputs/m288_gui_100.gcode.3mf`
+- `outputs/m288_gui_180.gcode.3mf`
+- `outputs/m288_gui_preview.png`
 - `outputs/m288_spacing100.gcode.3mf`
+- `outputs/m288_spacing180.gcode.3mf`
+- `outputs/m288_gui_180.gcode.3mf`
+- `outputs/m288_gui_100.gcode.3mf`
+- `outputs/m288_gui_preview.png`
 
 ## 三、手动复现步骤
 
@@ -86,6 +92,58 @@ python python/tests/test_feishu_pending16.py --exe <pack>/snapmaker-orca.exe --o
       0.5,
       0.5
     ]
+  },
+  "gui_crosscheck": {
+    "lane": "desktop-gui-bridge",
+    "has_wipe_tower_180": true,
+    "has_wipe_tower_100": true,
+    "spacing_180": {
+      "triggered": true,
+      "axis": "Y",
+      "layer1_wipe_moves": 70,
+      "scanlines": 68,
+      "median_spacing_mm": 0.5,
+      "max_spacing_mm": 0.6,
+      "max_gap_mm": 0.1,
+      "spacings_sample": [
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    "spacing_100": {
+      "triggered": true,
+      "axis": "Y",
+      "layer1_wipe_moves": 52,
+      "scanlines": 50,
+      "median_spacing_mm": 0.5,
+      "max_spacing_mm": 0.5,
+      "max_gap_mm": 0.0,
+      "spacings_sample": [
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    "verdict": "REPRODUCED"
   }
 }
 ```

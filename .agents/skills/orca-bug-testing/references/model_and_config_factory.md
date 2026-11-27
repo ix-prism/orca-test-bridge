@@ -13,12 +13,12 @@ Use this reference during **Step 3 (Prepare Fixture & Isolated Overrides)** and 
   # or editable install:
   pip install -e ".[modeling,dev]"
   ```
-  Verified baseline versions (Windows Python 3.12 on E5):
+  Verified baseline versions (Windows Python 3.12):
   - `numpy` (`2.5.5`) — vertex/face array math, dirty-mesh corruption, visual pixel statistics
   - `trimesh` (`5.2.2`) — millisecond primitive meshes, watertight/bounds validation, STL/OBJ export
   - `manifold3d` (`3.5.5`) — fast, robust boolean engine for `trimesh`
   - `build123d` (`0.13.0`, backed by `cadquery-ocp-novtk`) — exact OpenCASCADE B-Rep solids, true arcs, STEP export, exact thin walls & bridges
-  - `Pillow` (`>=10.0`, `13.0.0` on E5) — Layer 3 full-window and cropped-widget visual health assertions
+  - `Pillow` (`>=10.0`) — Layer 3 full-window and cropped-widget visual health assertions
 
 ---
 
@@ -75,7 +75,7 @@ Declaratively describe parameter overrides once with `CaseOverrides`, then apply
 
 ## 5. Remote Windows Interactive Desktop Execution (SSH → Session 1)
 
-When driving a GUI test over SSH on a remote Windows host (e.g. E5 `ixdex99@100.100.215.64`):
+When driving a GUI test over SSH on a remote Windows host:
 - SSH runs in non-interactive **Session 0** (no OpenGL desktop / `PrintWindow`).
 - Always launch GUI tests via `scripts/run_interactive_session.ps1` (prefer writing a `.cmd`/`.ps1` launcher file with zero nested SSH quotes).
 - `OrcaSession` automatically seeds a 4-slot U1 `Snapmaker_Orca.conf` (valid `\n# MD5 checksum <HEX>\n`, `privacy_policy_isagree: false`, `enable_step_mesh_setting: false`), redirects child stdout/stderr to files (preventing pipe deadlock), and waits `settle_seconds=8.0` after `/health`.

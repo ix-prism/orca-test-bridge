@@ -1449,10 +1449,286 @@ def run_gui_pending_cases(
     return results
 
 
+def run_gui_crosscheck_cases(
+    exe_path: pathlib.Path,
+    out_dir: pathlib.Path,
+    cache_dir: pathlib.Path,
+    selected: set[str] | None,
+    cases_mirror_dir: pathlib.Path | None,
+) -> dict[str, dict[str, Any]]:
+    """
+    GUI Bridge cross-verification for wipe-tower / firmware-retraction CLI cases (M-288, M-307, M-364)
+    to confirm whether real GUI Plater/PartPlate behavior matches headless CLI output.
+    """
+    targets = ("M-288", "M-307", "M-364")
+    if selected is not None and not any(t in selected for t in targets):
+        return {}
+
+    xc_results: dict[str, dict[str, Any]] = {}
+    with OrcaSession(exe_path, settle_seconds=8.0, auto_seed_u1=True) as client:
+        client.set_auto_modal(policy="accept", clear_history=True)
+
+        def _merge(cid: str, payload: dict[str, Any], extra_outs: list[pathlib.Path]) -> None:
+            xc_results[cid] = payload
+            cdir = out_dir / cid
+            cdir.mkdir(parents=True, exist_ok=True)
+            res_p = cdir / "result.json"
+            existing: dict[str, Any] = {}
+            if res_p.is_file():
+                try:
+                    existing = json.loads(res_p.read_text(encoding="utf-8"))
+                except Exception:
+                    existing = {}
+            existing.setdefault("case_id", cid)
+            existing.setdefault("lane", "desktop-cli + desktop-gui-bridge")
+            existing["gui_crosscheck"] = payload
+            # Re-evaluate top verdict cleanly from CLI base + GUI cross-check
+            base_cli_verdict = existing.get("cli_verdict") or existing.get("verdict")
+            existing["cli_verdict"] = base_cli_verdict
+            if payload.get("verdict") == "REPRODUCED" or base_cli_verdict == "REPRODUCED":
+                existing["verdict"] = "REPRODUCED"
+            elif payload.get("verdict") == "PASS":
+                existing["verdict"] = "PASS"
+            # Preserve existing inputs & append new GUI outputs
+            in_paths = list((cdir / "inputs").glob("*")) if (cdir / "inputs").is_dir() else []
+            out_paths = list((cdir / "outputs").glob("*")) if (cdir / "outputs").is_dir() else []
+            out_paths.extend(extra_outs)
+            _finalize_case_folder(cdir, cid, existing, in_paths, out_paths, cases_mirror_dir)
+
+        # 1. M-288 GUI Cross-Check (single-nozzle wipe tower 180% vs 100% inside live GUI)
+        if selected is None or "M-288" in selected:
+            try:
+                work = out_dir / "M-288" / "_gui_xc"
+                work.mkdir(parents=True, exist_ok=True)
+                grid = build_multi_cube_grid(count=3, size_xy=16.0, height_z=3.0, spacing=36.0, cache_dir=cache_dir)
+                pls = grid.metadata["placements"]
+                flush_mat = [
+                    "0", "270", "304", "270",
+                    "270", "0", "304", "270",
+                    "304", "304", "0", "270",
+                    "270", "270", "270", "0",
+                ]
+
+                def _run_gui_288(spacing: str, tag: str):
+                    client.reset_dirty_presets()
+                    client.new_project()
+                    time.sleep(0.6)
+                    client.load_files(grid.all_paths)
+                    apply_overrides_via_bridge(
+                        client,
+                        CaseOverrides(
+                            printer={"single_extruder_multi_material": 1, "purge_in_prime_tower": 1},
+                            print={
+                                "enable_prime_tower": 1,
+                                "ooze_prevention": 0,
+                                "purge_in_prime_tower": 1,
+                                "wipe_tower_extra_flow": "100%",
+                                "wipe_tower_extra_spacing": spacing,
+                                "prime_tower_width": 35,
+                                "prime_volume": 45,
+                                "flush_volumes_matrix": flush_mat,
+                            },
+                            objects={
+                                0: {"offset": pls[0]["offset"], "extruder": 1},
+                                1: {"offset": pls[1]["offset"], "extruder": 2},
+                                2: {"offset": pls[2]["offset"], "extruder": 3},
+                            },
+                        ),
+                    )
+                    client.slice_and_wait(timeout_ms=120000)
+                    pl = client.plate_state().get("plate", {})
+                    out_3mf = work / f"m288_gui_{tag}.gcode.3mf"
+                    client.export_3mf(str(out_3mf), with_gcode=True)
+                    _, gpl = parse_gcode_3mf(out_3mf)
+                    g = next(iter(gpl.values())) if gpl else None
+                    return pl, (g.check_wipe_tower_layer1_gap() if g else {"triggered": False}), out_3mf
+
+                pl180, g180, f180 = _run_gui_288("180%", "180")
+                shot_p = work / "m288_gui_preview.png"
+                _shot(shot_p)
+                pl100, g100, f100 = _run_gui_288("100%", "100")
+                gap180 = float(g180.get("max_gap_mm", 0.0))
+                gap100 = float(g100.get("max_gap_mm", 0.0))
+                xc_verdict = (
+                    "NOT_TRIGGERED" if (not g180.get("triggered") or not g100.get("triggered")) else
+                    "REPRODUCED" if (gap180 >= 0.08 and gap180 > gap100 + 0.05) else
+                    "PASS"
+                )
+                _merge(
+                    "M-288",
+                    {
+                        "lane": "desktop-gui-bridge",
+                        "has_wipe_tower_180": pl180.get("has_wipe_tower"),
+                        "has_wipe_tower_100": pl100.get("has_wipe_tower"),
+                        "spacing_180": g180,
+                        "spacing_100": g100,
+                        "verdict": xc_verdict,
+                    },
+                    [p for p in (f180, f100, shot_p) if p.is_file()],
+                )
+            except Exception as exc:
+                _merge("M-288", {"lane": "desktop-gui-bridge", "verdict": "ERROR", "error": str(exc)}, [])
+
+        # 2. M-307 GUI Cross-Check (firmware retraction G10/G11 + arcs + M73 in live GUI)
+        if selected is None or "M-307" in selected:
+            try:
+                work = out_dir / "M-307" / "_gui_xc"
+                work.mkdir(parents=True, exist_ok=True)
+                cyl = build_cylinder_arc(radius=14.0, height=10.0, export_format="stl", cache_dir=cache_dir)
+
+                def _run_gui_307(fw_flag: int, tag: str):
+                    client.reset_dirty_presets()
+                    client.new_project()
+                    time.sleep(0.6)
+                    client.load_files([str(cyl.path), str(cyl.path)])
+                    apply_overrides_via_bridge(
+                        client,
+                        CaseOverrides(
+                            printer={"use_firmware_retraction": fw_flag, "wipe": ["0", "0", "0", "0"], "gcode_flavor": "marlin2"},
+                            print={"enable_arc_fitting": 1, "layer_height": 0.2},
+                            objects={
+                                0: {"offset": [110.0, 135.0, 5.0]},
+                                1: {"offset": [160.0, 135.0, 5.0]},
+                            },
+                        ),
+                    )
+                    client.slice_and_wait(timeout_ms=120000)
+                    pl = client.plate_state().get("plate", {})
+                    out_3mf = work / f"m307_gui_{tag}.gcode.3mf"
+                    client.export_3mf(str(out_3mf), with_gcode=True)
+                    _, gpl = parse_gcode_3mf(out_3mf)
+                    g = next(iter(gpl.values())) if gpl else None
+                    return pl, (g.check_m73_firmware_retraction() if g else {}), out_3mf
+
+                pl_on, m_on, f_on = _run_gui_307(1, "fw_on")
+                shot_p = work / "m307_gui_preview.png"
+                _shot(shot_p)
+                pl_off, m_off, f_off = _run_gui_307(0, "fw_off")
+                fw_jump = int(m_on.get("pct_jump_to_100", 0))
+                ctrl_jump = int(m_off.get("pct_jump_to_100", 0))
+                xc_verdict = (
+                    "NOT_TRIGGERED" if (m_on.get("g10_count", 0) == 0 or m_on.get("arc_moves", 0) == 0) else
+                    "REPRODUCED" if (fw_jump >= 3 and fw_jump > ctrl_jump + 1) else
+                    "PASS"
+                )
+                _merge(
+                    "M-307",
+                    {
+                        "lane": "desktop-gui-bridge",
+                        "slice_result_valid_on": pl_on.get("slice_result_valid"),
+                        "fw_on": m_on,
+                        "fw_off": m_off,
+                        "verdict": xc_verdict,
+                    },
+                    [p for p in (f_on, f_off, shot_p) if p.is_file()],
+                )
+            except Exception as exc:
+                _merge("M-307", {"lane": "desktop-gui-bridge", "verdict": "ERROR", "error": str(exc)}, [])
+
+        # 3. M-364 GUI Cross-Check (single-nozzle wipe tower append_tcr {layer_z} in live GUI)
+        if selected is None or "M-364" in selected:
+            try:
+                work = out_dir / "M-364" / "_gui_xc"
+                work.mkdir(parents=True, exist_ok=True)
+                grid = build_multi_cube_grid(count=2, size_xy=16.0, height_z=4.0, spacing=40.0, cache_dir=cache_dir)
+                pls = grid.metadata["placements"]
+                flush_mat = ["0", "270", "270", "270", "270", "0", "270", "270", "270", "270", "0", "270", "270", "270", "270", "0"]
+
+                client.reset_dirty_presets()
+                client.new_project()
+                time.sleep(0.6)
+                client.load_files(grid.all_paths)
+                apply_overrides_via_bridge(
+                    client,
+                    CaseOverrides(
+                        printer={"single_extruder_multi_material": 1, "purge_in_prime_tower": 1},
+                        print={
+                            "enable_prime_tower": 1,
+                            "ooze_prevention": 0,
+                            "purge_in_prime_tower": 1,
+                            "flush_volumes_matrix": flush_mat,
+                        },
+                        filaments={
+                            0: {"filament_end_gcode": "M117 DIAG_LAYER_Z={layer_z}"},
+                            1: {"filament_end_gcode": "M117 DIAG_LAYER_Z={layer_z}"},
+                        },
+                        objects={
+                            0: {"offset": pls[0]["offset"], "extruder": 1},
+                            1: {"offset": pls[1]["offset"], "extruder": 2},
+                        },
+                    ),
+                )
+                client.slice_and_wait(timeout_ms=120000)
+                pl = client.plate_state().get("plate", {})
+                raw_notifs = client.notifications()
+                notif_list = raw_notifs if isinstance(raw_notifs, list) else raw_notifs.get("notifications", [])
+                active_notifs = [n.get("text1", "") or n.get("ori_text", "") for n in notif_list if not n.get("finished", True)]
+                shot_p = work / "m364_gui_preview.png"
+                _shot(shot_p)
+                out_3mf = work / "m364_gui_single_nozzle.gcode.3mf"
+                diag_vals: list[dict[str, Any]] = []
+                stale_or_wrong: list[dict[str, Any]] = []
+                unexpanded: list[dict[str, Any]] = []
+                if pl.get("slice_result_valid"):
+                    client.export_3mf(str(out_3mf), with_gcode=True)
+                    import zipfile
+                    with zipfile.ZipFile(out_3mf, "r") as zf:
+                        for zn in zf.namelist():
+                            if zn.startswith("Metadata/plate_") and zn.endswith(".gcode"):
+                                cur_z: float | None = None
+                                cur_ly = 0
+                                for ln_no, raw_ln in enumerate(zf.read(zn).decode("utf-8", errors="ignore").splitlines(), start=1):
+                                    st = raw_ln.strip()
+                                    if st == "; CONFIG_BLOCK_START":
+                                        break
+                                    if st == "; CHANGE_LAYER":
+                                        cur_ly += 1
+                                    elif st.startswith("; Z_HEIGHT:"):
+                                        try:
+                                            cur_z = float(st.split(":", 1)[1].strip())
+                                        except ValueError:
+                                            pass
+                                    elif st.startswith("M117 DIAG_LAYER_Z="):
+                                        val = st.split("DIAG_LAYER_Z=", 1)[1].strip()
+                                        entry = {"line_no": ln_no, "layer_idx": cur_ly, "planned_z": cur_z, "value": val, "raw": st}
+                                        diag_vals.append(entry)
+                                        if "{" in val or not val.replace(".", "", 1).isdigit():
+                                            unexpanded.append(entry)
+                                        elif cur_z is not None and abs(float(val) - cur_z) > 0.05:
+                                            stale_or_wrong.append(entry)
+
+                err_hit = any("layer_z" in t.lower() or "not a valid" in t.lower() for t in active_notifs)
+                xc_verdict = (
+                    "REPRODUCED" if (err_hit or unexpanded or stale_or_wrong or not pl.get("slice_result_valid")) else
+                    "NOT_TRIGGERED" if not diag_vals else
+                    "PASS"
+                )
+                _merge(
+                    "M-364",
+                    {
+                        "lane": "desktop-gui-bridge",
+                        "slice_result_valid": pl.get("slice_result_valid"),
+                        "has_wipe_tower": pl.get("has_wipe_tower"),
+                        "active_notifications": active_notifs,
+                        "diag_layer_z_count": len(diag_vals),
+                        "diag_layer_z_sample": diag_vals[:5],
+                        "unexpanded_count": len(unexpanded),
+                        "stale_or_wrong_z_count": len(stale_or_wrong),
+                        "stale_or_wrong_z_sample": stale_or_wrong[:5],
+                        "verdict": xc_verdict,
+                    },
+                    [p for p in (out_3mf, shot_p) if p.is_file()],
+                )
+            except Exception as exc:
+                _merge("M-364", {"lane": "desktop-gui-bridge", "verdict": "ERROR", "error": str(exc)}, [])
+
+    return xc_results
+
+
 def _write_top_summary(out_dir: pathlib.Path, report: dict[str, Any], cases_mirror_dir: pathlib.Path | None) -> None:
     all_cases = report["cli_cases"] + report["gui_cases"]
     exe_p = pathlib.Path(report["exe"])
-    portable_exe = f"~/snaporca/orca-test-bridge/.work/{exe_p.parent.name}/{exe_p.name}"
+    portable_exe = f"~/orca-test-bridge/.work/{exe_p.parent.name}/{exe_p.name}"
     lines = [
         "# 飞书「02 待核实」16 条算法 Bug 自动化实机验证总览",
         "",
@@ -1484,7 +1760,7 @@ def main() -> int:
     parser.add_argument("--exe", required=True, help="Path to instrumented snapmaker-orca.exe")
     parser.add_argument("--out", required=True, help="Output directory for per-case folders & JSON report")
     parser.add_argument("--cases-dir", default="", help="Optional repo cases/ mirror dir for git-tracked per-case folders")
-    parser.add_argument("--lane", choices=["cli", "gui", "all"], default="all")
+    parser.add_argument("--lane", choices=["cli", "gui", "crosscheck", "all"], default="all")
     parser.add_argument("--case", default="", help="Optional comma-separated bug IDs (e.g. M-288,M-309)")
     args = parser.parse_args()
 
@@ -1501,21 +1777,29 @@ def main() -> int:
         "lane": args.lane,
         "cli_cases": [],
         "gui_cases": [],
+        "gui_crosschecks": {},
     }
 
     if args.lane in ("cli", "all"):
         report["cli_cases"] = run_cli_pending_cases(exe_path, out_dir, cache_dir, selected, cases_mirror)
     if args.lane in ("gui", "all"):
         report["gui_cases"] = run_gui_pending_cases(exe_path, out_dir, cache_dir, selected, cases_mirror)
+    if args.lane in ("crosscheck", "all"):
+        report["gui_crosschecks"] = run_gui_crosscheck_cases(exe_path, out_dir, cache_dir, selected, cases_mirror)
 
-    report_path = out_dir / "feishu_pending16_report.json"
-    report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-    _write_top_summary(out_dir, report, cases_mirror)
+    if args.lane != "crosscheck":
+        report_path = out_dir / "feishu_pending16_report.json"
+        report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        _write_top_summary(out_dir, report, cases_mirror)
+    else:
+        report_path = out_dir / "feishu_pending16_crosscheck.json"
+        report_path.write_text(json.dumps(report["gui_crosschecks"], indent=2, ensure_ascii=False), encoding="utf-8")
 
     summary = {
         "report": str(report_path),
         "cli_verdicts": {c["case_id"]: c.get("verdict") for c in report["cli_cases"]},
         "gui_verdicts": {c["case_id"]: c.get("verdict") for c in report["gui_cases"]},
+        "gui_crosscheck_verdicts": {k: v.get("verdict") for k, v in report["gui_crosschecks"].items()},
     }
     print(json.dumps(summary, indent=2, ensure_ascii=True))
     return 0

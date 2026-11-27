@@ -3,15 +3,15 @@ name: orca-bug-testing
 description: >-
   End-to-end runbook for reproducing, automating, and verifying Snapmaker Orca
   slicing algorithm and GUI bugs from either Feishu test cases/bug trackers or
-  GitHub/GitLab Issues and PRs. Use this skill whenever asked to turn a Feishu
-  bug, Git issue, or PR into an automated test, choose between desktop CLI and
+  GitHub Issues and PRs. Use this skill whenever asked to turn a Feishu
+  bug, GitHub issue, or PR into an automated test, choose between desktop CLI and
   orca-test-bridge GUI RPC, run A/B regression builds, or validate G-code and
   in-memory preview/notification assertions.
 ---
 
-# Snapmaker Orca Bug Testing Runbook
+# OrcaSlicer Bug Testing Runbook
 
-Follow this workflow whenever reproducing or automating a bug from **Feishu** (Bitable/CSV/Docx/test cases) or **Git** (GitHub/GitLab Issue, PR, or commit).
+Follow this workflow whenever reproducing or automating a bug from **Feishu** (Bitable/CSV/Docx/test cases) or **GitHub** (Issue, PR, or commit).
 
 ## Workflow Overview
 
@@ -64,7 +64,7 @@ Pick the **lowest-cost channel that faithfully executes the target code path**:
 
 Read [Model Factory, 4-Layer Config Factory & Visual Fallback](./references/model_and_config_factory.md) for parametric recipes, `CaseOverrides`, and visual evidence helpers.
 
-1. **Reuse before creating**: Check existing project/archived regression fixtures first or cached fixtures in `~/snaporca/orca-test-bridge/.work/fixture_cache/`.
+1. **Reuse before creating**: Check existing project/archived regression fixtures first or cached fixtures in `~/orca-test-bridge/.work/fixture_cache/`.
 2. **Synthesize parametric geometry via `model_factory`**: Use `python/model_factory/` (`build_box`, `build_multi_cube_grid`, `build_overhang_cantilever`, `build_bridge_span`, `build_stepped_thin_wall`, `build_cylinder_arc`, `build_dirty_mesh`) so every fixture is SHA-256 cached, `Z_min == 0` / watertight validated, and exports exact feature coordinates in `metadata`.
 3. **Apply isolated 4-layer config overrides via `config_factory`**:
    - Never edit shared `resources/` in place.
@@ -79,17 +79,17 @@ Read [Model Factory, 4-Layer Config Factory & Visual Fallback](./references/mode
 - **For `desktop-gui-bridge`**:
   1. Check hook compatibility first:
      ```powershell
-     python ~/snaporca/orca-test-bridge/patches/apply_hooks.py ~/snaporca/gitlab-orca/OrcaSlicer --check
+     python ~/orca-test-bridge/patches/apply_hooks.py ~/OrcaSlicer --check
      ```
   2. Build an instrumented package for the target ref (baseline or candidate) without touching the primary repo:
      ```powershell
-     powershell -NoProfile -ExecutionPolicy Bypass -File ~/snaporca/orca-test-bridge/scripts/build_test_pack.ps1 `
-       -OrcaRepo ~/snaporca/gitlab-orca/OrcaSlicer `
+     powershell -NoProfile -ExecutionPolicy Bypass -File ~/orca-test-bridge/scripts/build_test_pack.ps1 `
+       -OrcaRepo ~/OrcaSlicer `
        -Ref <commit-or-branch> `
        -DepsDir <path-to-OrcaSlicer_dep> `
        -BuildType RelWithDebInfo
      ```
-  3. Verify `git -C ~/snaporca/gitlab-orca/OrcaSlicer status -s` is empty.
+  3. Verify `git -C ~/OrcaSlicer status -s` is empty.
 
 ---
 

@@ -37,7 +37,64 @@
     "m364_two_cubes.3mf"
   ],
   "outputs": [
+    "m364_gui_preview.png",
+    "m364_gui_single_nozzle.gcode.3mf",
     "m364_single_nozzle.gcode.3mf",
-    "m364_u1_multi_ctrl.gcode.3mf"
-  ]
+    "m364_u1_multi_ctrl.gcode.3mf",
+    "m364_gui_single_nozzle.gcode.3mf",
+    "m364_gui_preview.png"
+  ],
+  "gui_crosscheck": {
+    "lane": "desktop-gui-bridge",
+    "slice_result_valid": true,
+    "has_wipe_tower": true,
+    "active_notifications": [
+      "",
+      "Slice ok.",
+      "Object name: multi_cube_grid_73e3e7324c68ffff_part1.stl\nSize: 16 x 16 x 4 mm\nVolume: 1024 mm³\nTriangles: 12\n"
+    ],
+    "diag_layer_z_count": 21,
+    "diag_layer_z_sample": [
+      {
+        "line_no": 425,
+        "layer_idx": 0,
+        "planned_z": null,
+        "value": "0.25",
+        "raw": "M117 DIAG_LAYER_Z=0.25"
+      },
+      {
+        "line_no": 2027,
+        "layer_idx": 0,
+        "planned_z": null,
+        "value": "0.45",
+        "raw": "M117 DIAG_LAYER_Z=0.45"
+      },
+      {
+        "line_no": 3274,
+        "layer_idx": 0,
+        "planned_z": null,
+        "value": "0.65",
+        "raw": "M117 DIAG_LAYER_Z=0.65"
+      },
+      {
+        "line_no": 4304,
+        "layer_idx": 0,
+        "planned_z": null,
+        "value": "0.85",
+        "raw": "M117 DIAG_LAYER_Z=0.85"
+      },
+      {
+        "line_no": 5125,
+        "layer_idx": 0,
+        "planned_z": null,
+        "value": "1.05",
+        "raw": "M117 DIAG_LAYER_Z=1.05"
+      }
+    ],
+    "unexpanded_count": 0,
+    "stale_or_wrong_z_count": 0,
+    "stale_or_wrong_z_sample": [],
+    "verdict": "PASS"
+  },
+  "cli_verdict": "PASS"
 }

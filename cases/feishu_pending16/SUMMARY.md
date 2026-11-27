@@ -1,7 +1,7 @@
 # 飞书「02 待核实」16 条算法 Bug 自动化实机验证总览
 
 - **执行时间**：`2026-11-27 09:49:02`
-- **被测构建**：`~/snaporca/orca-test-bridge/.work/pack-bd7057ce76-Release/snapmaker-orca.exe`
+- **被测构建**：`~/orca-test-bridge/.work/pack-bd7057ce76-Release/snapmaker-orca.exe`
 - **总用例数**：`16`（REPRODUCED: `9` / PASS: `7` / NOT_TRIGGERED: `0` / FAIL/ERROR: `0`）
 
 | 编号 | 上游 PR | 通道 | 判定 | 耗时 (ms) | 专用案例目录 |

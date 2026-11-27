@@ -1,8 +1,8 @@
 # Snapmaker Orca 自动化测试与修复平台 — 当前项目进度报告
 
 > **更新日期**：2026-11-27  
-> **独立工程仓库**：`~/snaporca/orca-test-bridge`  
-> **实机验证版本**：`Snapmaker Orca @ bd7057ce76`（主仓库 `~/snaporca/gitlab-orca/OrcaSlicer` 保持零修改）  
+> **独立工程仓库**：`~/orca-test-bridge`  
+> **实机验证版本**：`OrcaSlicer / Snapmaker Orca @ bd7057ce76`（主仓库 `~/OrcaSlicer` 保持零修改）  
 > **建议驱动模型**：Claude Opus 5.5 / Gemini Neon / GPT Astra 等 SOTA 模型  
 
 ---
@@ -65,13 +65,13 @@ flowchart TD
 - **11 类参数化模型工厂（`python/model_factory/`）**：`build_box`、`build_multi_cube_grid`、`build_overhang_cantilever`、`build_bridge_span`、`build_stepped_thin_wall`、`build_cylinder_arc`、`build_dirty_mesh`、`build_sub_layer_sheet`、`build_counterbore_block`、`build_stepped_overhang_pedestal`、`build_colored_obj_cube` + 原生 `.3mf` 装配器 `assembly_3mf.py`（带 SHA-256 缓存及水密/贴底预检）。
 - **4 层配置工厂（`python/config_factory/`）**：统一 `CaseOverrides`（机器 / 工艺 / 多槽位耗材 / 单物体），支持 UTF-8 BOM 与递归 `inherits` 展开，以及 `.gcode.3mf` 生效配置回读。
 - **G-code 语义分析器（`python/gcode_analyzer/`）**：支持 `G0/G1/G2/G3`、相对/绝对坐标与挤出、角色统计、裙边层高、支撑 Z 一致性、熨烫风扇、螺旋花瓶连续性、围巾接缝流量调制、擦料塔越界、诊断宏提取与无时间戳确定性指纹。
-- **Agent 规范与双语文档**：`AGENTS.md`、`README.md`、`README.zh-CN.md`、`.agents/skills/orca-bug-testing/`（已通过目录联接共享至父工作区 `~/snaporca/.agents/skills/orca-bug-testing`）。
+- **Agent 规范与双语文档**：`AGENTS.md`、`README.md`、`README.zh-CN.md`、`.agents/skills/orca-bug-testing/`（可通过目录联接共享至 `~/.agents/skills/orca-bug-testing`）。
 
 ---
 
 ## 四、实机验证成绩单（24 项用例，0 ERROR）
 
-> 证据归档：远程测试机 `~/snaporca/incoming/zero_uia_full_22/zero_uia_report.json` 与 `~/snaporca/incoming/live_suite/live_report.json`
+> 证据归档：测试输出目录 `zero_uia_full_22/zero_uia_report.json` 与 `live_suite/live_report.json`
 
 ### 1. 已实锤复现的 7 个真实缺陷（`REPRODUCED`）
 
@@ -95,6 +95,7 @@ flowchart TD
 > 已为全部 16 条用例生成独立自包含目录 `cases/feishu_pending16/<BUG_ID>/`（均含 `README.md` 缺陷与复现说明、`result.json` 实测指标、`inputs/` 原始 `.stl`/`.3mf` 模型），总计 **9 条实锤 `REPRODUCED`、7 条 `PASS`、0 `ERROR`、0 `NOT_TRIGGERED`**：
 > - **实锤复现（9 条）**：`M-254`（缺 `Print::validate` 警告）、`M-288`（180% 冲刷间距 `0.20mm` 缝隙 vs 100% `0.00mm`）、`M-307`（固件回抽 `M73` 跳过 `P96..P99` 直接 `P95→P100`）、`M-309`（挡风盾 126 层出现 39 种异常层厚 vs 关独立支撑 79 层纯 `0.20mm`）、`M-328`（Organic 仅底板界面层缩减至 `360.68mm` vs `tree_slim` `2647.79mm`）、`M-348`（`support_air_filtration=0` 仍输出 `M106 P3 S178/S229`）、`V25-268`（Hilbert 内部桥接端点 `57.28%` 未锚定下层稀疏填充）、`V25-293`（未使用 2 号喷头 `0.16` 误触发红条报错）、`V25-300`（TPMS-FK `337` 折线 / `305` 断口 / `10` 边界近重合未缝合）。
 > - **当前实测通过（7 条）**：`M-284`（12 组合 PA 校准切片稳定）、`M-312`（1,234 条支撑 Z 误差 0）、`M-313`（床内 `erCustom` 圆弧无误报）、`M-322`（长槽/圆沉孔部分桥锚定正常）、`M-324`（2 圈墙 vs 4 圈墙沉孔牺牲层一致）、`M-364`（单喷头与 U1 多喷头 `{layer_z}` 均展开）、`V25-256`（独立窄墙顶层内墙保留）。
+> - **CLI vs GUI Bridge 交叉复核（3 条擦料塔/固件回抽边界用例，结果 100% 一致）**：`M-288`（GUI 实测 180% 同样复现 `0.100 mm` 段间缝隙 vs 100% `0.000 mm`）、`M-307`（GUI 实测同样跳过 `M73 P96..P99` 直接 `P95→P100`）、`M-364`（GUI 单喷头 21 处 `M117 DIAG_LAYER_Z=` 均准确展开 `0.25~4.05`，与 CLI 一致）。
 
 ---
 
