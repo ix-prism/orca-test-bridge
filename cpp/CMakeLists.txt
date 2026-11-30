@@ -3,6 +3,8 @@ project(orca_test_bridge LANGUAGES CXX)
 
 add_library(orca_test_bridge STATIC
     include/orca_test_bridge/BridgeLifecycle.hpp
+    include/orca_test_bridge/PerfTrace.hpp
+    src/PerfTrace.cpp
     src/MainThreadDispatcher.hpp
     src/MainThreadDispatcher.cpp
     src/BridgeServer.cpp

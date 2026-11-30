@@ -153,11 +153,14 @@ def list_windows() -> list[dict]:
     return results
 
 
-def take_screenshot(out_path: str, title_contains: str | None = None) -> dict:
+def take_screenshot(out_path: str, title_contains: str | None = None, pid: int | None = None) -> dict:
+    """pid restricts the window lookup to one process (multi-instance safe)."""
     target_win = None
     if title_contains:
         needle = title_contains.lower()
         for w in list_windows():
+            if pid is not None and w.get("pid") != int(pid):
+                continue
             if needle in w["title"].lower():
                 target_win = w
                 break

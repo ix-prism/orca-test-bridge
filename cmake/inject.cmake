@@ -34,6 +34,8 @@ function(_orca_test_bridge_inject)
     # library target directly here.
     add_library(orca_test_bridge STATIC
         "${ORCA_TEST_BRIDGE_DIR}/cpp/include/orca_test_bridge/BridgeLifecycle.hpp"
+        "${ORCA_TEST_BRIDGE_DIR}/cpp/include/orca_test_bridge/PerfTrace.hpp"
+        "${ORCA_TEST_BRIDGE_DIR}/cpp/src/PerfTrace.cpp"
         "${ORCA_TEST_BRIDGE_DIR}/cpp/src/MainThreadDispatcher.hpp"
         "${ORCA_TEST_BRIDGE_DIR}/cpp/src/MainThreadDispatcher.cpp"
         "${ORCA_TEST_BRIDGE_DIR}/cpp/src/BridgeServer.cpp"

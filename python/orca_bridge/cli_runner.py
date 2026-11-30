@@ -34,6 +34,12 @@ class CliRunResult:
     plates: dict[str, ParsedGCode] = field(default_factory=dict)
     config_mismatches: list[str] = field(default_factory=list)
     run_dir: pathlib.Path | None = None
+    # How the input 3MF's Metadata/project_settings.config was handled:
+    #   "passthrough"  third-party config sliced as-is (a compatibility test in its own right),
+    #   "injected"     no/partial config -> U1 config added,
+    #   "normalize_u1" forced replace; overridden/dropped key lists are recorded so the result
+    #                  never hides what was changed.
+    config_handling: dict[str, Any] = field(default_factory=dict)
 
     @property
     def first_plate(self) -> ParsedGCode | None:
@@ -86,7 +92,21 @@ class OrcaCliRunner:
         extra_args: list[str] | None = None,
         track_comment_prefixes: tuple[str, ...] = ("; DIAG_", "; TOTAL_TOOLCHANGES="),
         center_xy: tuple[float, float] = (135.0, 135.0),
+        force_normalize_u1: bool = False,
+        keep_filament_colours: bool = True,
+        allow_newer_file: bool = False,
     ) -> CliRunResult:
+        """force_normalize_u1: replace a third-party 3MF's own project_settings.config with the
+        flattened U1 config even when it is complete (geometry, plates and per-object
+        model_settings.config are kept). Off by default on purpose: slicing the original config
+        as-is is a compatibility test in its own right (e.g. Bambu 3MFs failing range checks
+        with exit -18) and must not be silently "fixed". Changed keys are reported in
+        CliRunResult.config_handling. keep_filament_colours keeps the source's slot colours.
+
+        allow_newer_file: pass --allow-newer-file (dashes; the underscore spelling is rejected
+        as "Invalid option"). 3MFs saved by newer Bambu Studio / Orca releases are otherwise
+        rejected by the CLI file-version check (exit -24) before any config is looked at - and
+        that failure path takes ~120 s to exit."""
         run_dir = pathlib.Path(out_dir) if out_dir else pathlib.Path(tempfile.mkdtemp(prefix="orca_cli_run_"))
         datadir = run_dir / "datadir"
         outdir = run_dir / "out"
@@ -163,6 +183,7 @@ class OrcaCliRunner:
 
         # Wrap raw .stl/.obj into a native Snapmaker Orca .3mf (or inject complete project_settings + thumbnails)
         in_path = pathlib.Path(input_model)
+        config_handling: dict[str, Any] = {"mode": "injected"}
         if in_path.suffix.lower() in (".stl", ".obj"):
             import trimesh
             from model_factory.assembly_3mf import AssemblyPart, build_orca_3mf
@@ -182,24 +203,52 @@ class OrcaCliRunner:
             with zipfile.ZipFile(in_path, "r") as zin:
                 names = set(zin.namelist())
                 has_full = False
+                existing: dict[str, Any] = {}
                 if "Metadata/project_settings.config" in names:
                     try:
                         existing = json.loads(zin.read("Metadata/project_settings.config").decode("utf-8"))
                         has_full = existing.get("version") is not None and len(existing) > 80
                     except Exception:
+                        existing = {}
                         has_full = False
+                replace_cfg = (not has_full) or force_normalize_u1
+                new_proj = merged_proj
+                if replace_cfg and has_full and keep_filament_colours:
+                    src_cols = existing.get("filament_colour")
+                    if isinstance(src_cols, list) and src_cols:
+                        n = len(merged_proj.get("filament_colour", []))
+                        cols = [c for c in src_cols if isinstance(c, str)][:n]
+                        if cols:
+                            new_proj = dict(merged_proj)
+                            new_proj["filament_colour"] = cols + merged_proj["filament_colour"][len(cols):]
+                if not replace_cfg:
+                    config_handling = {"mode": "passthrough", "source_keys": len(existing)}
+                elif has_full:
+                    overridden = sorted(k for k in existing if k in new_proj and existing[k] != new_proj[k])
+                    dropped = sorted(k for k in existing if k not in new_proj)
+                    config_handling = {
+                        "mode": "normalize_u1",
+                        "source_keys": len(existing),
+                        "source_printer": existing.get("printer_settings_id") or existing.get("printer_model"),
+                        "overridden_count": len(overridden),
+                        "dropped_count": len(dropped),
+                        "overridden_keys": overridden,
+                        "dropped_keys": dropped,
+                    }
+                else:
+                    config_handling = {"mode": "injected", "source_keys": len(existing)}
                 missing_thumbs = [t for t in PLATE1_THUMBNAIL_ENTRIES if t not in names]
-                if (not has_full) or missing_thumbs:
+                if replace_cfg or missing_thumbs:
                     patched_3mf = run_dir / f"{in_path.stem}_with_proj.3mf"
                     with zipfile.ZipFile(patched_3mf, "w", compression=zipfile.ZIP_DEFLATED) as zout:
                         for item in zin.infolist():
-                            if item.filename == "Metadata/project_settings.config" and not has_full:
+                            if item.filename == "Metadata/project_settings.config" and replace_cfg:
                                 continue
                             zout.writestr(item, zin.read(item.filename))
-                        if not has_full:
+                        if replace_cfg:
                             zout.writestr(
                                 "Metadata/project_settings.config",
-                                json.dumps(merged_proj, indent=2, ensure_ascii=False),
+                                json.dumps(new_proj, indent=2, ensure_ascii=False),
                             )
                         for t in missing_thumbs:
                             zout.writestr(t, PLACEHOLDER_PNG_BYTES)
@@ -220,6 +269,7 @@ class OrcaCliRunner:
             export_name,
             "--outputdir",
             str(outdir),
+            *(["--allow-newer-file"] if allow_newer_file else []),
             *(extra_args or []),
             str(in_path),
         ]
@@ -275,4 +325,5 @@ class OrcaCliRunner:
             plates=plates,
             config_mismatches=mismatches,
             run_dir=run_dir,
+            config_handling=config_handling,
         )

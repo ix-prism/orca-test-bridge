@@ -162,7 +162,9 @@ function Write-PackMarker {
 $BridgeRoot   = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $InjectCmake  = To-CmakePath (Join-Path $BridgeRoot "cmake\inject.cmake")
 $ApplyHooksPy = Join-Path $BridgeRoot "patches\apply_hooks.py"
-$HookFiles    = @("src/slic3r/GUI/GUI_App.cpp", "src/slic3r/GUI/NotificationManager.hpp")
+# Hooked files (kept out of the drifted-file reset; synced by apply_hooks.py --sync instead).
+$HookFiles    = @(& python $ApplyHooksPy --list-files 2>$null | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+if ($HookFiles.Count -eq 0) { $HookFiles = @("src/slic3r/GUI/GUI_App.cpp", "src/slic3r/GUI/NotificationManager.hpp") }
 
 if (-not $OrcaRepo) {
     if ($env:ORCA_REPO) { $OrcaRepo = $env:ORCA_REPO }

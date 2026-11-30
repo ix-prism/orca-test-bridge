@@ -1,4 +1,5 @@
 #include "orca_test_bridge/BridgeLifecycle.hpp"
+#include "orca_test_bridge/PerfTrace.hpp"
 #include "MainThreadDispatcher.hpp"
 
 // Include httplib BEFORE any headers that might pull <windows.h> without winsock2.
@@ -2636,6 +2637,9 @@ void start()
 
 void stop()
 {
+    // Flush ORCA_PERF_TRACE rows (independent of whether the HTTP bridge was started).
+    PerfTrace::shutdown();
+
     auto& st = state();
     if (st.modal_timer) {
         st.modal_timer->Stop();

@@ -86,6 +86,20 @@ python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<
 - **`cases/feishu_pending16/`**：16 条飞书待核实算法 Bug 自包含案例库（每条独立文件夹，含 `README.md` 缺陷与复现说明、`result.json` 量化结论及可直接拖入 Orca 的 `inputs/` 模型；总览见 [SUMMARY.md](cases/feishu_pending16/SUMMARY.md)）。
 - **`scripts/`**：`build_test_pack.ps1`（隔离 worktree 构建 + `-FastDllOnly`）与 `run_interactive_session.ps1`（远程 SSH → Session 1 执行器）。
 
+## 性能打点 ORCA_PERF_TRACE（注入，默认关闭）
+
+`patches/apply_hooks.py` 在隔离 worktree 中注入以下打点（全部在 `#ifdef ORCA_TEST_BRIDGE` 内，OrcaSlicer 仓库不改动）；仅当被测进程环境变量 `ORCA_PERF_TRACE=1` 时记录，未设置时每个挂点只多一次缓存的布尔判断：
+
+| 行 | 位置 | 含义 |
+|---|---|---|
+| `F,<view3d\|preview\|assemble>,begin,swap_begin,end` | `GLCanvas3D::render()` | 一次实际出帧：CPU 渲染 = swap_begin−begin，swap/vsync 等待 = end−swap_begin（`on_paint` 只置脏，真正绘制在 `render()`） |
+| `S,gizmo_commit` | `GLGizmoBase::do_stop_dragging` | 松手 → 变换落地 + 撤销快照 |
+| `S,paint_commit` | `GLGizmoPainterBase` 松手 | 涂装笔划提交 |
+| `S,mix_map_paint` / `S,mix_commit` | `MixedFilamentColorMapPanel` | 混色图绘制 / 松手写回 |
+| `S,undo` / `S,redo` | `Plater::priv::undo/redo` | 快照还原；"重新显示"终点 = span 结束后下一帧 `F` 的 end |
+
+时间戳为 QPC tick（与 PresentMon `--qpc_time` 同一时钟），写入 `ORCA_PERF_TRACE_FILE`（默认 `%TEMP%\orca_perf_trace_<pid>.csv`），后台线程每 ~200ms 落盘，退出时刷尾。数据属插装包数据，不得混入发行包基线；`orca-performance-test` 的 `S7_FPS --perf-trace` 会自动解析并与输入窗口对齐。
+
 ## 主线程调用语义
 
 所有接口都经 `CallAfter` 在 wx 主线程执行，有两条保证：

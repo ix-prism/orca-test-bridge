@@ -553,7 +553,8 @@ def run_gui_cases(exe_path: pathlib.Path, out_dir: pathlib.Path, cache_dir: path
                 "traceback": traceback.format_exc(),
             })
 
-    with OrcaSession(exe_path, settle_seconds=8.0, auto_seed_u1=True) as client:
+    session = OrcaSession(exe_path, settle_seconds=8.0, auto_seed_u1=True)
+    with session as client:
         # Enable universal in-process auto-modal guard so confirmation / transfer / spiral modals
         # never hang unattended tests AND every dialog is logged into /ui/modals history.
         client.set_auto_modal(policy="accept", clear_history=True)
@@ -851,10 +852,10 @@ def run_gui_cases(exe_path: pathlib.Path, out_dir: pathlib.Path, cache_dir: path
             client.select_view("3D", no_slice=True)
             time.sleep(0.5)
 
-            driver = UserModeUIDriver(client, window_title="Snapmaker Orca")
+            driver = UserModeUIDriver(client, window_title="Snapmaker Orca", pid=session.proc.pid)
 
             # Compare native Windows UIA tree vs in-process wxWidgets /ui/tree
-            uia_controls = query_windows_uia("Snapmaker Orca", max_items=60)
+            uia_controls = query_windows_uia("Snapmaker Orca", max_items=60, pid=session.proc.pid)
             wx_preview = driver.find_wx_controls(label_contains="Preview")
             wx_prepare = driver.find_wx_controls(label_contains="Prepare")
 

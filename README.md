@@ -84,6 +84,20 @@ python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<
 - **`cases/feishu_pending16/`**: Self-contained per-bug reproduction library (16 folders, each with `README.md`, `result.json`, and ready-to-slice `inputs/*.stl|*.3mf`; see [SUMMARY.md](cases/feishu_pending16/SUMMARY.md)).
 - **`scripts/`**: `build_test_pack.ps1` (isolated worktree builder + `-FastDllOnly`) & `run_interactive_session.ps1` (remote SSH → Console Session 1 runner).
 
+## Performance trace ORCA_PERF_TRACE (injected, off by default)
+
+`patches/apply_hooks.py` injects these probes into the disposable worktree (all inside `#ifdef ORCA_TEST_BRIDGE`; the OrcaSlicer repo is never modified). They record only when the target process has `ORCA_PERF_TRACE=1`; otherwise each probe costs one cached bool check:
+
+| Row | Site | Meaning |
+|---|---|---|
+| `F,<view3d\|preview\|assemble>,begin,swap_begin,end` | `GLCanvas3D::render()` | one presented frame: CPU render = swap_begin−begin, swap/vsync wait = end−swap_begin (`on_paint` only marks dirty; drawing happens in `render()`) |
+| `S,gizmo_commit` | `GLGizmoBase::do_stop_dragging` | release → transform applied + undo snapshot |
+| `S,paint_commit` | `GLGizmoPainterBase` mouse-up | paint stroke committed |
+| `S,mix_map_paint` / `S,mix_commit` | `MixedFilamentColorMapPanel` | mixed-colour map drawing / release write-back |
+| `S,undo` / `S,redo` | `Plater::priv::undo/redo` | snapshot restore; "shown again" = end of the next `F` row |
+
+Timestamps are QPC ticks (same clock as PresentMon `--qpc_time`), written to `ORCA_PERF_TRACE_FILE` (default `%TEMP%\orca_perf_trace_<pid>.csv`) by a background thread every ~200 ms and flushed on exit. This is instrumented-build data and must not enter release baselines; `orca-performance-test` `S7_FPS --perf-trace` parses it and aligns it with the input window.
+
 ## Main-thread call semantics
 
 Every endpoint runs on the wx main thread via `CallAfter`, with two guarantees:

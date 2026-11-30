@@ -2,7 +2,8 @@
 """
 Minimal, idempotent anchor injector for Snapmaker Orca (gitlab-orca).
 
-Only touches two files inside a disposable git worktree (never the primary repo):
+Only touches files inside a disposable git worktree (never the primary repo);
+`--list-files` prints them. Lifecycle hooks:
   1. src/slic3r/GUI/GUI_App.cpp
        - #include "orca_test_bridge/BridgeLifecycle.hpp" (under #ifdef ORCA_TEST_BRIDGE)
        - Call start() next to WidgetInspector::enable()
@@ -10,6 +11,10 @@ Only touches two files inside a disposable git worktree (never the primary repo)
   2. src/slic3r/GUI/NotificationManager.hpp
        - Add read-only struct NotificationSnapshot & dump_active_notifications()
          guarded by #ifdef ORCA_TEST_BRIDGE.
+
+  3. ORCA_PERF_TRACE hooks (see PERF_HOOKS): canvas frame timing in GLCanvas3D::render(),
+     gizmo / paint / mixed-filament commit spans, undo / redo spans. Dormant unless the
+     ORCA_PERF_TRACE environment variable is set.
 
 All other bridge logic (HTTP RPC server, wx main-thread dispatcher, handlers)
 lives strictly inside the standalone orca-test-bridge repository.
@@ -164,6 +169,106 @@ def patch_notification_text(raw: str, path: pathlib.Path = NOTIF_HDR_REL) -> tup
     return raw.replace(anchor, snippet, 1), True
 
 
+# ---------------------------------------------------------------------------
+# ORCA_PERF_TRACE hooks (frame / commit timing for automated performance tests).
+# Each inserted block is guarded by #ifdef ORCA_TEST_BRIDGE and tagged with
+# "ORCA_TEST_BRIDGE_PERF:<key>" so re-applying is idempotent per hook.
+# Implementation lives in cpp/include/orca_test_bridge/PerfTrace.hpp + cpp/src/PerfTrace.cpp.
+# ---------------------------------------------------------------------------
+
+PERF_TAG = "ORCA_TEST_BRIDGE_PERF:"
+_PT = "::Slic3r::TestBridge::PerfTrace"
+
+
+def _guard(key: str, lines: list[str]) -> list[str]:
+    tagged = [lines[0] + f" // {PERF_TAG}{key}"] + lines[1:]
+    return ["#ifdef ORCA_TEST_BRIDGE", *tagged, "#endif"]
+
+
+def _include_hook(anchor: str) -> tuple:
+    return ("include", [anchor], "after", _guard("include", ['#include "orca_test_bridge/PerfTrace.hpp"']))
+
+
+def _scoped_span_at_function_start(key: str, signature: str) -> tuple:
+    return (key, [signature, "{"], "after",
+            _guard(key, [f'    {_PT}::ScopedSpan orca_perf_span("{key}");']))
+
+
+# rel path -> [(key, anchor_lines, mode, insert_lines | (before_lines, after_lines))]
+PERF_HOOKS: dict[pathlib.Path, list[tuple]] = {
+    # GLCanvas3D::on_paint only marks the canvas dirty; real drawing is render() -> SwapBuffers.
+    pathlib.Path("src/slic3r/GUI/GLCanvas3D.cpp"): [
+        _include_hook("#include <imguizmo/ImGuizmo.h>"),
+        ("frame_begin", ["    (void)in_render_guard;"], "after",
+         _guard("frame_begin", [f"    const std::uint64_t orca_perf_frame_begin = {_PT}::begin();"])),
+        ("swap", ["    m_canvas->SwapBuffers();"], "wrap", (
+            _guard("swap", [f"    const std::uint64_t orca_perf_swap_begin = orca_perf_frame_begin != 0 ? {_PT}::now() : 0;"]),
+            _guard("frame_end", [
+                "    if (orca_perf_frame_begin != 0)",
+                f"        {_PT}::frame(m_canvas_type == CanvasPreview ? \"preview\" :",
+                "                     m_canvas_type == CanvasAssembleView ? \"assemble\" : \"view3d\",",
+                f"                     orca_perf_frame_begin, orca_perf_swap_begin, {_PT}::now());",
+            ]),
+        )),
+    ],
+    # Mouse release on a gizmo grabber -> transform applied, undo snapshot taken, data refreshed.
+    pathlib.Path("src/slic3r/GUI/Gizmos/GLGizmoBase.cpp"): [
+        _include_hook('#include "slic3r/GUI/GUI_Colors.hpp"'),
+        _scoped_span_at_function_start("gizmo_commit", "void GLGizmoBase::do_stop_dragging(bool perform_mouse_cleanup)"),
+    ],
+    # Paint stroke end (seam / support / MMU painting) -> committed to the model + undo snapshot.
+    pathlib.Path("src/slic3r/GUI/Gizmos/GLGizmoPainterBase.cpp"): [
+        _include_hook("#include <wx/glcanvas.h>"),
+        ("paint_commit", [
+            "        const wxString actionName = handle_snapshot_action_name(shift_down, m_button_down);",
+            "        FinalizePaintingStroke(actionName);",
+        ], "wrap", (
+            _guard("paint_commit", [f"        const std::uint64_t orca_perf_t0 = {_PT}::begin();"]),
+            _guard("paint_commit_end", [f'        {_PT}::end_span("paint_commit", orca_perf_t0);']),
+        )),
+    ],
+    # Mixed-filament colour map: wx-drawn, so on_paint is the real drawing cost; release writes back.
+    pathlib.Path("src/slic3r/GUI/MixedFilamentColorMapPanel.cpp"): [
+        _include_hook('#include "MixedColorMatchHelpers.hpp"'),
+        _scoped_span_at_function_start("mix_map_paint", "void MixedFilamentColorMapPanel::on_paint(wxPaintEvent&)"),
+        _scoped_span_at_function_start("mix_commit", "void MixedFilamentColorMapPanel::on_left_up(wxMouseEvent& evt)"),
+    ],
+    # Undo / redo snapshot restore ("shown again" = end of the next canvas frame).
+    pathlib.Path("src/slic3r/GUI/Plater.cpp"): [
+        _include_hook('#include "slic3r/Utils/SnapLogClient.hpp"'),
+        _scoped_span_at_function_start("undo", "void Plater::priv::undo()"),
+        _scoped_span_at_function_start("redo", "void Plater::priv::redo()"),
+    ],
+}
+
+
+def patch_perf_text(raw: str, rel: pathlib.Path) -> tuple[str, list[str]]:
+    nl = detect_newline(raw)
+    updated = raw
+    changes: list[str] = []
+    for key, anchor_lines, mode, payload in PERF_HOOKS[rel]:
+        if f"{PERF_TAG}{key}" in updated:
+            continue
+        anchor = nl.join(anchor_lines)
+        count = updated.count(anchor)
+        if count != 1:
+            raise RuntimeError(f"Perf hook '{key}': anchor found {count}x in {rel} (need exactly 1): {anchor_lines[0]!r}")
+        if mode == "after":
+            replacement = anchor + nl + nl.join(payload)
+        elif mode == "wrap":
+            before, after = payload
+            replacement = nl.join(before) + nl + anchor + nl + nl.join(after)
+        else:
+            raise ValueError(mode)
+        updated = updated.replace(anchor, replacement, 1)
+        changes.append(key)
+    return updated, changes
+
+
+def all_hook_files() -> list[pathlib.Path]:
+    return [GUI_APP_REL, NOTIF_HDR_REL, *PERF_HOOKS.keys()]
+
+
 def head_text(orca_root: pathlib.Path, rel: pathlib.Path) -> str:
     """HEAD blob of `rel` with checkout filters (eol/autocrlf) applied, i.e. the
     exact text a fresh `git checkout` would write into the worktree."""
@@ -189,7 +294,7 @@ def sync_file(orca_root: pathlib.Path, rel: pathlib.Path, patch_text) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Apply minimal ORCA_TEST_BRIDGE hooks to an OrcaSlicer tree.")
-    parser.add_argument("orca_root", type=pathlib.Path, help="Path to OrcaSlicer worktree root")
+    parser.add_argument("orca_root", type=pathlib.Path, nargs="?", help="Path to OrcaSlicer worktree root")
     parser.add_argument("--check", action="store_true", help="Dry-run check only (no files modified)")
     parser.add_argument(
         "--sync",
@@ -198,12 +303,23 @@ def main() -> int:
         "(keeps mtimes stable so repeated builds do not recompile GUI_App.cpp)",
     )
     parser.add_argument("--emit-diff", type=pathlib.Path, default=None, help="Write git diff of patched tree to file")
+    parser.add_argument("--list-files", action="store_true",
+                        help="Print the repo-relative paths of all hooked files and exit")
     args = parser.parse_args()
+
+    if args.list_files:
+        for rel in all_hook_files():
+            print(rel.as_posix())
+        return 0
+
+    if args.orca_root is None:
+        parser.error("orca_root is required unless --list-files is given")
 
     gui_app = args.orca_root / GUI_APP_REL
     notif_hdr = args.orca_root / NOTIF_HDR_REL
 
-    for p in (gui_app, notif_hdr):
+    for rel in all_hook_files():
+        p = args.orca_root / rel
         if not p.is_file():
             print(f"[ERROR] Missing expected file: {p}", file=sys.stderr)
             return 2
@@ -212,18 +328,31 @@ def main() -> int:
         print("[ERROR] --sync and --check are mutually exclusive", file=sys.stderr)
         return 2
 
+    messages: list[str] = []
     if args.sync:
-        msg1 = sync_file(args.orca_root, GUI_APP_REL, patch_gui_app_text)
-        msg2 = sync_file(args.orca_root, NOTIF_HDR_REL, patch_notification_text)
+        messages.append(sync_file(args.orca_root, GUI_APP_REL, patch_gui_app_text))
+        messages.append(sync_file(args.orca_root, NOTIF_HDR_REL, patch_notification_text))
+        for rel in PERF_HOOKS:
+            messages.append(sync_file(args.orca_root, rel, lambda raw, rel=rel: patch_perf_text(raw, rel)))
     else:
-        _, msg1 = patch_gui_app(gui_app, dry_run=args.check)
-        _, msg2 = patch_notification_manager(notif_hdr, dry_run=args.check)
-    print(f"[orca-test-bridge] {msg1}")
-    print(f"[orca-test-bridge] {msg2}")
+        messages.append(patch_gui_app(gui_app, dry_run=args.check)[1])
+        messages.append(patch_notification_manager(notif_hdr, dry_run=args.check)[1])
+        for rel in PERF_HOOKS:
+            path = args.orca_root / rel
+            raw = path.read_bytes().decode("utf-8")
+            updated, changes = patch_perf_text(raw, rel)
+            if changes:
+                if not args.check:
+                    path.write_bytes(updated.encode("utf-8"))
+                messages.append(f"{rel.name} perf hooks ({', '.join(changes)})")
+            else:
+                messages.append(f"{rel.name} perf hooks already present")
+    for msg in messages:
+        print(f"[orca-test-bridge] {msg}")
 
     if args.emit_diff and not args.check:
         res = subprocess.run(
-            ["git", "-C", str(args.orca_root), "diff", "--", str(GUI_APP_REL), str(NOTIF_HDR_REL)],
+            ["git", "-C", str(args.orca_root), "diff", "--", *[str(rel) for rel in all_hook_files()]],
             capture_output=True,
             text=True,
             check=True,

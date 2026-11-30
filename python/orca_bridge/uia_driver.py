@@ -57,18 +57,25 @@ def bring_window_to_front(hwnd: int) -> bool:
         return False
 
 
-def query_windows_uia(title_contains: str = "Snapmaker Orca", max_items: int = 80) -> list[dict[str, Any]]:
+def query_windows_uia(
+    title_contains: str = "Snapmaker Orca", max_items: int = 80, pid: int | None = None
+) -> list[dict[str, Any]]:
     """
     Queries native Windows UI Automation (UIAutomationClient) for accessible controls
     inside the matching top-level window (zero external Python packages required).
+
+    pid: only consider top-level windows owned by this process. Pass it whenever more than
+    one Orca instance may be running - title matching alone picks an arbitrary instance.
     """
     needle = title_contains.replace("'", "''")
+    pid_filter = int(pid) if pid else 0
     ps = f"""
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $root = [System.Windows.Automation.AutomationElement]::RootElement
 $wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
 $target = $null
 foreach ($w in $wins) {{
+    if ({pid_filter} -ne 0 -and $w.Current.ProcessId -ne {pid_filter}) {{ continue }}
     if ($w.Current.Name -and $w.Current.Name.ToLower().Contains('{needle.lower()}')) {{
         $target = $w; break
     }}
@@ -156,9 +163,11 @@ class UserModeUIDriver:
     coordinates + Windows UIA inspection + OS `SendInput` + `PrintWindow` visual checks.
     """
 
-    def __init__(self, client: OrcaBridgeClient, window_title: str = "Snapmaker Orca") -> None:
+    def __init__(self, client: OrcaBridgeClient, window_title: str = "Snapmaker Orca", pid: int | None = None) -> None:
         self.client = client
         self.window_title = window_title
+        # Owning process of the target window; without it, title matching may pick another instance.
+        self.pid = int(pid) if pid else None
 
     def find_wx_controls(
         self,
@@ -187,6 +196,8 @@ class UserModeUIDriver:
     def _find_main_hwnd(self) -> int | None:
         needle = self.window_title.lower()
         for w in desktop_helper.list_windows():
+            if self.pid is not None and w.get("pid") != self.pid:
+                continue
             if needle in w["title"].lower():
                 return int(w["hwnd"])
         return None
@@ -263,7 +274,7 @@ class UserModeUIDriver:
         check_widget_label: str | None = None,
         crop_png: str | pathlib.Path | None = None,
     ) -> dict[str, Any]:
-        shot = desktop_helper.take_screenshot(str(out_png), title_contains=self.window_title)
+        shot = desktop_helper.take_screenshot(str(out_png), title_contains=self.window_title, pid=self.pid)
         result: dict[str, Any] = {"screenshot": shot}
         if not shot.get("ok"):
             return result
