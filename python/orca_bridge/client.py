@@ -9,6 +9,33 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+# Server-side main-thread timeout per route (cpp/src/BridgeServer.cpp run_on_main_thread),
+# in seconds; routes not listed use the server default of 30 s, 0 = no main-thread wait.
+# The client always waits at least this long + CLIENT_TIMEOUT_MARGIN_S so that it receives the
+# server's 504 (with executed=false / "unknown") instead of giving up first and losing track
+# of whether the request ran. Kept in sync by python/tests/test_client_timeouts.py.
+SERVER_MAIN_THREAD_TIMEOUT_S: dict[str, float] = {
+    "GET /health": 10,
+    "POST /project/load": 60,
+    "GET /project/load_status": 0,
+    "POST /project/export_3mf": 120,
+    "POST /plate/arrange": 60,
+    "POST /calib/pa": 60,
+    "POST /slice/wait": 0,  # bounded by the request's own timeout_ms; slice_and_wait sizes it
+    "POST /filaments/set_count": 180,
+    "POST /calib/run": 60,
+    "POST /project/load_obj_colored": 90,
+    "GET /logs": 0,
+}
+SERVER_DEFAULT_TIMEOUT_S = 30.0
+CLIENT_TIMEOUT_MARGIN_S = 5.0
+
+
+def min_client_timeout(method: str, path: str) -> float:
+    route = path.split("?", 1)[0]
+    server = SERVER_MAIN_THREAD_TIMEOUT_S.get(f"{method.upper()} {route}", SERVER_DEFAULT_TIMEOUT_S)
+    return server + CLIENT_TIMEOUT_MARGIN_S if server > 0 else 0.0
+
 
 class BridgeError(RuntimeError):
     def __init__(self, message: str, status: int | None = None, payload: Any = None):
@@ -36,7 +63,7 @@ class OrcaBridgeClient:
         port: int,
         host: str = "127.0.0.1",
         token: str = "",
-        default_timeout: float = 30.0,
+        default_timeout: float = 35.0,  # >= server default 30 s + margin
     ) -> None:
         self.base_url = f"http://{host}:{port}"
         self.token = token
@@ -60,7 +87,8 @@ class OrcaBridgeClient:
 
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=timeout or self.default_timeout) as resp:
+            effective = max(timeout or self.default_timeout, min_client_timeout(method, path))
+            with urllib.request.urlopen(req, timeout=effective) as resp:
                 raw = resp.read().decode("utf-8")
                 parsed = json.loads(raw) if raw else {}
                 if not parsed.get("ok", True):
