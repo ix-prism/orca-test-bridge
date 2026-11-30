@@ -28,16 +28,22 @@
 # 干跑验证钩子兼容性（无需编译器，不修改主仓库）：
 python patches/apply_hooks.py ~/OrcaSlicer --check
 
-# 完整编译带测试中间件的插桩包（需 VS2022 + CMake + OrcaSlicer_dep）：
-.\scripts\build_test_pack.ps1 `
-  -OrcaRepo "~/OrcaSlicer" `
-  -Ref "HEAD" `
-  -DepsDir "~/OrcaSlicer/deps/build/OrcaSlicer_dep" `
-  -BuildType "Release"
+# 环境体检（git / python / cmake / VS2022 C++ / Windows SDK / OrcaSlicer_dep 布局），不编译：
+.\scripts\build_test_pack.ps1 -Doctor
+
+# 新机器首次构建：从源码编译 OrcaSlicer_dep（约 1 小时+，需 Strawberry Perl）再编插桩包：
+.\scripts\build_test_pack.ps1 -BuildDeps
+
+# 常规完整编译（OrcaSlicer_dep 已就绪时）：
+.\scripts\build_test_pack.ps1 -Ref "HEAD" -BuildType "Release"
 
 # 修改 BridgeServer.cpp 后的快速增量 DLL 部署（约 45 秒）：
-.\scripts\build_test_pack.ps1 -OrcaRepo "~/OrcaSlicer" -Ref "HEAD" -BuildType "Release" -FastDllOnly
+.\scripts\build_test_pack.ps1 -FastDllOnly
 ```
+
+路径默认值（均可用参数覆盖）：`-OrcaRepo` 取 `$env:ORCA_REPO`，否则为本仓库同级的 `..\OrcaSlicer`；`-WorkRoot` 取 `$env:ORCA_TEST_BRIDGE_WORK`，否则为 `.work`；`-DepsDir` 取 `$env:ORCA_DEPS_DIR`，否则依次查找 `.work\deps\OrcaSlicer_dep`、`<OrcaRepo>\deps\build\OrcaSlicer_dep` 等。脚本每次构建前自动做前置检查，缺工具或 deps 布局异常会在编译前直接报出原因。
+
+> deps 注意：OrcaSlicer_dep 的构建目录必须位于源码 git 树之内（`-BuildDeps` 自动放在 worktree 的 `deps\build`），否则 OCCT / OpenCV 的 `git apply --directory` 补丁会被静默跳过，导致 OCCT DLL 与 OpenCV 布局错位。
 
 ### 2. 安装 Python 依赖
 
@@ -80,7 +86,16 @@ python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<
 - **`cases/feishu_pending16/`**：16 条飞书待核实算法 Bug 自包含案例库（每条独立文件夹，含 `README.md` 缺陷与复现说明、`result.json` 量化结论及可直接拖入 Orca 的 `inputs/` 模型；总览见 [SUMMARY.md](cases/feishu_pending16/SUMMARY.md)）。
 - **`scripts/`**：`build_test_pack.ps1`（隔离 worktree 构建 + `-FastDllOnly`）与 `run_interactive_session.ps1`（远程 SSH → Session 1 执行器）。
 
-## RPC 接口一览（共 32 个）
+## 主线程调用语义
+
+所有接口都经 `CallAfter` 在 wx 主线程执行，有两条保证：
+
+- **超时可判定**：主线程超时返回 HTTP 504，`executed: false` 表示请求**保证未执行**（已撤销）；`executed: "unknown"` 表示请求**已在主线程开始执行、仍在运行**，其副作用会在之后落地，此时 `/health` 的 `abandoned_main_thread_tasks > 0`，应视实例状态不可信（Python 端 `BridgeError.state_indeterminate`）。
+- **不在模态框内重入**：变更类 POST 请求在有模态对话框时不会在其嵌套事件循环里执行，而是等待弹窗关闭（每 100ms 重试）；超时则返回 504 且带 `blocking_modal`（弹窗标题），请求未执行。只读与弹窗操作类接口（`/config/get`、`/slice/wait`、`/filaments/color_match`、`/logs/level`、`/ui/click`、`/ui/set_value`、`/ui/dismiss_modal`、`/ui/auto_modal`）及所有 GET 不受影响。无人值守时请配合 `/ui/auto_modal`。
+
+`GET /health` 另报告 `instrumented: true` 与 `build`（`orca_ref` / `bridge_ref` / `build_type`）；测试包目录下的 `ORCA_TEST_BRIDGE_PACK.json` 记录同样的构建身份，供不启用桥的工具（如性能测试）识别插桩包。
+
+## RPC 接口一览（共 51 个路由）
 
 | 分类 | 接口路径 |
 |---|---|

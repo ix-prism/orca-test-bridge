@@ -37,6 +37,15 @@ def detect_newline(text: str) -> str:
 
 def patch_gui_app(path: pathlib.Path, dry_run: bool) -> tuple[bool, str]:
     raw = path.read_bytes().decode("utf-8")
+    updated, changes = patch_gui_app_text(raw, path)
+    if updated != raw:
+        if not dry_run:
+            path.write_bytes(updated.encode("utf-8"))
+        return True, f"GUI_App.cpp patched ({', '.join(changes)})"
+    return False, "GUI_App.cpp already patched"
+
+
+def patch_gui_app_text(raw: str, path: pathlib.Path = GUI_APP_REL) -> tuple[str, list[str]]:
     nl = detect_newline(raw)
     updated = raw
     changes: list[str] = []
@@ -91,18 +100,23 @@ def patch_gui_app(path: pathlib.Path, dry_run: bool) -> tuple[bool, str]:
         updated = updated.replace(anchor, replacement, 1)
         changes.append("start")
 
-    if updated != raw:
-        if not dry_run:
-            path.write_bytes(updated.encode("utf-8"))
-        return True, f"GUI_App.cpp patched ({', '.join(changes)})"
-    return False, "GUI_App.cpp already patched"
+    return updated, changes
 
 
 def patch_notification_manager(path: pathlib.Path, dry_run: bool) -> tuple[bool, str]:
     raw = path.read_bytes().decode("utf-8")
+    updated, changed = patch_notification_text(raw, path)
+    if not changed:
+        return False, "NotificationManager.hpp already patched"
+    if not dry_run:
+        path.write_bytes(updated.encode("utf-8"))
+    return True, "NotificationManager.hpp patched (dump_active_notifications)"
+
+
+def patch_notification_text(raw: str, path: pathlib.Path = NOTIF_HDR_REL) -> tuple[str, bool]:
     nl = detect_newline(raw)
     if NOTIF_MARKER in raw:
-        return False, "NotificationManager.hpp already patched"
+        return raw, False
 
     anchor = "\tsize_t get_notification_count() const;"
     if anchor not in raw:
@@ -147,16 +161,42 @@ def patch_notification_manager(path: pathlib.Path, dry_run: bool) -> tuple[bool,
         ]
     )
 
-    updated = raw.replace(anchor, snippet, 1)
-    if not dry_run:
-        path.write_bytes(updated.encode("utf-8"))
-    return True, "NotificationManager.hpp patched (dump_active_notifications)"
+    return raw.replace(anchor, snippet, 1), True
+
+
+def head_text(orca_root: pathlib.Path, rel: pathlib.Path) -> str:
+    """HEAD blob of `rel` with checkout filters (eol/autocrlf) applied, i.e. the
+    exact text a fresh `git checkout` would write into the worktree."""
+    res = subprocess.run(
+        ["git", "-C", str(orca_root), "cat-file", "--filters", f"HEAD:{rel.as_posix()}"],
+        capture_output=True,
+        check=True,
+    )
+    return res.stdout.decode("utf-8")
+
+
+def sync_file(orca_root: pathlib.Path, rel: pathlib.Path, patch_text) -> str:
+    """Bring `rel` to exactly HEAD + hooks, writing only when the bytes differ so
+    an unchanged file keeps its mtime and does not trigger a rebuild."""
+    expected = patch_text(head_text(orca_root, rel))[0]
+    path = orca_root / rel
+    current = path.read_bytes().decode("utf-8")
+    if current == expected:
+        return f"{rel.name} up to date (HEAD + hooks; mtime preserved)"
+    path.write_bytes(expected.encode("utf-8"))
+    return f"{rel.name} rewritten to HEAD + hooks"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Apply minimal ORCA_TEST_BRIDGE hooks to an OrcaSlicer tree.")
     parser.add_argument("orca_root", type=pathlib.Path, help="Path to OrcaSlicer worktree root")
     parser.add_argument("--check", action="store_true", help="Dry-run check only (no files modified)")
+    parser.add_argument(
+        "--sync",
+        action="store_true",
+        help="Reset hook files to exactly HEAD + hooks, rewriting only files whose content differs "
+        "(keeps mtimes stable so repeated builds do not recompile GUI_App.cpp)",
+    )
     parser.add_argument("--emit-diff", type=pathlib.Path, default=None, help="Write git diff of patched tree to file")
     args = parser.parse_args()
 
@@ -168,8 +208,16 @@ def main() -> int:
             print(f"[ERROR] Missing expected file: {p}", file=sys.stderr)
             return 2
 
-    _, msg1 = patch_gui_app(gui_app, dry_run=args.check)
-    _, msg2 = patch_notification_manager(notif_hdr, dry_run=args.check)
+    if args.sync and args.check:
+        print("[ERROR] --sync and --check are mutually exclusive", file=sys.stderr)
+        return 2
+
+    if args.sync:
+        msg1 = sync_file(args.orca_root, GUI_APP_REL, patch_gui_app_text)
+        msg2 = sync_file(args.orca_root, NOTIF_HDR_REL, patch_notification_text)
+    else:
+        _, msg1 = patch_gui_app(gui_app, dry_run=args.check)
+        _, msg2 = patch_notification_manager(notif_hdr, dry_run=args.check)
     print(f"[orca-test-bridge] {msg1}")
     print(f"[orca-test-bridge] {msg2}")
 

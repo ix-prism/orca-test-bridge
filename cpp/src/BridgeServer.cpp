@@ -9,6 +9,17 @@
 #pragma comment(lib, "psapi.lib")
 #endif
 
+// Build identity, injected by cmake/inject.cmake (reported by /health).
+#ifndef ORCA_TEST_BRIDGE_ORCA_REF
+#define ORCA_TEST_BRIDGE_ORCA_REF "unknown"
+#endif
+#ifndef ORCA_TEST_BRIDGE_SELF_REF
+#define ORCA_TEST_BRIDGE_SELF_REF "unknown"
+#endif
+#ifndef ORCA_TEST_BRIDGE_BUILD_TYPE
+#define ORCA_TEST_BRIDGE_BUILD_TYPE "unknown"
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -19,6 +30,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -359,9 +371,30 @@ void register_routes(httplib::Server& srv)
         return [handler_fn = std::move(handler_fn)](const httplib::Request& req, httplib::Response& res) {
             if (!check_auth(req, res))
                 return;
+            // State-changing requests (POST, minus read-only/modal-control ones) are never run
+            // inside a modal dialog's nested event loop; they wait for the dialog to close.
+            static const std::set<std::string> no_defer_posts = {
+                // read-only / polling
+                "/config/get", "/slice/wait", "/filaments/color_match", "/logs/level",
+                // these exist to operate the modal itself
+                "/ui/click", "/ui/set_value", "/ui/dismiss_modal", "/ui/auto_modal",
+            };
+            const bool defer = req.method == "POST" && no_defer_posts.count(req.path) == 0;
+            ScopedDeferWhileModal defer_scope(defer);
             try {
                 json result = handler_fn(req);
                 send_json(res, result, 200);
+            } catch (const MainThreadTimeout& ex) {
+                BOOST_LOG_TRIVIAL(error) << "[orca-test-bridge] Request timed out (" << req.path << "): " << ex.what();
+                json body = {{"ok", false},
+                             {"error", ex.what()},
+                             {"timeout", true},
+                             {"started", ex.started},
+                             // false: guaranteed not executed; "unknown": still running on the main thread
+                             {"executed", ex.started ? json("unknown") : json(false)}};
+                if (!ex.blocking_modal.empty())
+                    body["blocking_modal"] = ex.blocking_modal;
+                send_json(res, body, 504);
             } catch (const std::exception& ex) {
                 BOOST_LOG_TRIVIAL(error) << "[orca-test-bridge] Request failed (" << req.path << "): " << ex.what();
                 send_json(res, {{"ok", false}, {"error", ex.what()}}, 500);
@@ -387,6 +420,14 @@ void register_routes(httplib::Server& srv)
                 {"curr_plate_index", plater ? plater->get_partplate_list().get_curr_plate_index() : -1},
                 {"slice_generation", state().slice_generation.load()},
                 {"port", state().port},
+                // Instrumented build marker: this binary is NOT byte-identical to a release build.
+                {"instrumented", true},
+                {"build", {{"orca_ref", ORCA_TEST_BRIDGE_ORCA_REF},
+                           {"bridge_ref", ORCA_TEST_BRIDGE_SELF_REF},
+                           {"build_type", ORCA_TEST_BRIDGE_BUILD_TYPE}}},
+                // > 0: an earlier request timed out mid-execution and is still landing side effects.
+                {"abandoned_main_thread_tasks", abandoned_main_thread_tasks().load()},
+                {"main_thread_timeouts", main_thread_timeout_count().load()},
             };
         }, std::chrono::seconds(10));
     }));
@@ -2516,6 +2557,45 @@ void register_routes(httplib::Server& srv)
 }
 
 } // namespace
+
+bool modal_dialog_active(std::string* title)
+{
+    // wx modal dialogs (Orca's MessageDialog, Tab/Plater dialogs, ...)
+    for (wxWindowList::compatibility_iterator node = wxTopLevelWindows.GetLast(); node; node = node->GetPrevious()) {
+        if (auto* dlg = dynamic_cast<wxDialog*>(node->GetData())) {
+            if (dlg->IsShownOnScreen() && dlg->IsModal()) {
+                if (title)
+                    *title = dlg->GetTitle().ToUTF8().data();
+                return true;
+            }
+        }
+    }
+#ifdef _WIN32
+    // Native modal boxes (::MessageBox / common dialogs) are not wx top-level windows.
+    struct Probe { bool found = false; std::wstring title; } probe;
+    ::EnumThreadWindows(
+        ::GetCurrentThreadId(),
+        [](HWND hwnd, LPARAM lp) -> BOOL {
+            wchar_t cls[16] = {0};
+            if (::IsWindowVisible(hwnd) && ::GetClassNameW(hwnd, cls, 16) > 0 && std::wstring(cls) == L"#32770") {
+                auto* p = reinterpret_cast<Probe*>(lp);
+                wchar_t buf[256] = {0};
+                ::GetWindowTextW(hwnd, buf, 255);
+                p->found = true;
+                p->title = buf;
+                return FALSE;
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&probe));
+    if (probe.found) {
+        if (title)
+            *title = wxString(probe.title.c_str()).ToUTF8().data();
+        return true;
+    }
+#endif
+    return false;
+}
 
 void start()
 {

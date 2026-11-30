@@ -16,6 +16,19 @@ class BridgeError(RuntimeError):
         self.status = status
         self.payload = payload
 
+    @property
+    def timed_out(self) -> bool:
+        """Main-thread timeout (HTTP 504)."""
+        return isinstance(self.payload, dict) and bool(self.payload.get("timeout"))
+
+    @property
+    def state_indeterminate(self) -> bool:
+        """The request STARTED on the main thread and is still running: its side effects
+        may land after this error. Treat the instance as untrustworthy (re-check /health
+        `abandoned_main_thread_tasks` or restart). False when the request was guaranteed
+        not executed (e.g. it was blocked by a modal dialog, see payload["blocking_modal"])."""
+        return isinstance(self.payload, dict) and self.payload.get("executed") == "unknown"
+
 
 class OrcaBridgeClient:
     def __init__(

@@ -41,11 +41,18 @@ function(_orca_test_bridge_inject)
 
     target_compile_features(orca_test_bridge PUBLIC cxx_std_17)
 
-    # Inherit directory-scoped include dirs & defs (wxWidgets, etc.) from src/ and src/slic3r/
-    get_directory_property(_otb_src_inc  DIRECTORY "${CMAKE_SOURCE_DIR}/src"        INCLUDE_DIRECTORIES)
-    get_directory_property(_otb_src_defs DIRECTORY "${CMAKE_SOURCE_DIR}/src"        COMPILE_DEFINITIONS)
-    get_directory_property(_otb_gui_inc  DIRECTORY "${CMAKE_SOURCE_DIR}/src/slic3r" INCLUDE_DIRECTORIES)
-    get_directory_property(_otb_gui_defs DIRECTORY "${CMAKE_SOURCE_DIR}/src/slic3r" COMPILE_DEFINITIONS)
+    # Compile exactly like libslic3r_gui (the code we call into), derived from the TARGET rather
+    # than hard-coded upstream directories, so upstream CMake reshuffles do not silently break us:
+    #  - its INCLUDE_DIRECTORIES target property already contains the directory-scoped include
+    #    dirs it inherited at creation (wxWidgets, deps, ...);
+    #  - directory-scoped COMPILE_DEFINITIONS are not copied into the target property, so read
+    #    them from the directory that actually defines libslic3r_gui (its SOURCE_DIR).
+    get_target_property(_otb_gui_src_dir libslic3r_gui SOURCE_DIR)
+    get_directory_property(_otb_gui_dir_defs DIRECTORY "${_otb_gui_src_dir}" COMPILE_DEFINITIONS)
+    get_target_property(_otb_gui_inc_check libslic3r_gui INCLUDE_DIRECTORIES)
+    if(NOT _otb_gui_inc_check)
+        message(FATAL_ERROR "[orca-test-bridge] libslic3r_gui has no INCLUDE_DIRECTORIES; upstream CMake layout changed - update cmake/inject.cmake.")
+    endif()
 
     target_include_directories(orca_test_bridge
         PUBLIC
@@ -53,20 +60,52 @@ function(_orca_test_bridge_inject)
         PRIVATE
             "${ORCA_TEST_BRIDGE_DIR}/cpp/src"
             "${ORCA_TEST_BRIDGE_DIR}/cpp/third_party"
+            # repository include roots for "slic3r/GUI/..." / "libslic3r/..." style includes
             "${CMAKE_SOURCE_DIR}/src"
             "${CMAKE_SOURCE_DIR}/src/slic3r"
+            # generated headers (version headers etc.); harmless if absent
+            "${CMAKE_BINARY_DIR}/src"
             "${CMAKE_BINARY_DIR}/src/slic3r"
             "${CMAKE_BINARY_DIR}/src/libslic3r"
-            ${_otb_src_inc}
-            ${_otb_gui_inc}
+            $<TARGET_PROPERTY:libslic3r_gui,INCLUDE_DIRECTORIES>
     )
 
     target_compile_definitions(orca_test_bridge
         PRIVATE
             ORCA_TEST_BRIDGE=1
             CPPHTTPLIB_NO_EXCEPTIONS=0
-            ${_otb_src_defs}
-            ${_otb_gui_defs}
+            ${_otb_gui_dir_defs}
+            $<TARGET_PROPERTY:libslic3r_gui,COMPILE_DEFINITIONS>
+    )
+
+    # Build identity reported by GET /health ("instrumented" marker, see README).
+    set(_otb_git "git")
+    if(GIT_EXECUTABLE)
+        set(_otb_git "${GIT_EXECUTABLE}")
+    endif()
+    if(NOT ORCA_TEST_BRIDGE_ORCA_REF)
+        execute_process(COMMAND "${_otb_git}" -C "${CMAKE_SOURCE_DIR}" rev-parse --short=10 HEAD
+            OUTPUT_VARIABLE ORCA_TEST_BRIDGE_ORCA_REF OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    endif()
+    execute_process(COMMAND "${_otb_git}" -C "${ORCA_TEST_BRIDGE_DIR}" rev-parse --short=10 HEAD
+        OUTPUT_VARIABLE _otb_self_ref OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    execute_process(COMMAND "${_otb_git}" -C "${ORCA_TEST_BRIDGE_DIR}" status --porcelain -- cpp cmake patches
+        OUTPUT_VARIABLE _otb_self_dirty OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(_otb_self_dirty)
+        set(_otb_self_ref "${_otb_self_ref}-dirty")
+    endif()
+    if(NOT ORCA_TEST_BRIDGE_ORCA_REF)
+        set(ORCA_TEST_BRIDGE_ORCA_REF "unknown")
+    endif()
+    if(NOT _otb_self_ref)
+        set(_otb_self_ref "unknown")
+    endif()
+    message(STATUS "[orca-test-bridge] Build identity: orca=${ORCA_TEST_BRIDGE_ORCA_REF} bridge=${_otb_self_ref}")
+    target_compile_definitions(orca_test_bridge
+        PRIVATE
+            "ORCA_TEST_BRIDGE_ORCA_REF=\"${ORCA_TEST_BRIDGE_ORCA_REF}\""
+            "ORCA_TEST_BRIDGE_SELF_REF=\"${_otb_self_ref}\""
+            "ORCA_TEST_BRIDGE_BUILD_TYPE=\"$<CONFIG>\""
     )
 
     if(WIN32)

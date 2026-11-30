@@ -39,12 +39,14 @@ For end-to-end bug reproduction and regression workflows (from **Feishu cases/bu
 # 1. Verify minimal hook anchors against ~/OrcaSlicer without modifying any files
 python patches/apply_hooks.py ~/OrcaSlicer --check
 
-# 2. Prepare an isolated patched worktree (no compiler needed)
-.\scripts\build_test_pack.ps1 -OrcaRepo ~/OrcaSlicer -Ref HEAD -PrepareOnly
+# 2. Toolchain/deps health check, then prepare an isolated patched worktree (no compiler needed)
+.\scripts\build_test_pack.ps1 -Doctor
+.\scripts\build_test_pack.ps1 -Ref HEAD -PrepareOnly
 
 # 3. Full inject & build OR ~45s fast DLL incremental rebuild
-.\scripts\build_test_pack.ps1 -OrcaRepo ~/OrcaSlicer -Ref HEAD -BuildType Release
-.\scripts\build_test_pack.ps1 -OrcaRepo ~/OrcaSlicer -Ref HEAD -BuildType Release -FastDllOnly
+#    (paths default to ..\OrcaSlicer, .work, and auto-detected OrcaSlicer_dep; add -BuildDeps on a fresh machine)
+.\scripts\build_test_pack.ps1 -Ref HEAD -BuildType Release
+.\scripts\build_test_pack.ps1 -FastDllOnly
 
 # 4. Install Python modeling, visual & G-code verification dependencies
 pip install -r requirements.txt

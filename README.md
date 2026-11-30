@@ -28,16 +28,22 @@ Standalone out-of-tree test automation middleware, headless CLI slicer harness, 
 # Verify hook anchors without touching ~/OrcaSlicer:
 python patches/apply_hooks.py ~/OrcaSlicer --check
 
-# Full out-of-tree worktree inject & build:
-.\scripts\build_test_pack.ps1 `
-  -OrcaRepo "~/OrcaSlicer" `
-  -Ref "HEAD" `
-  -DepsDir "~/OrcaSlicer/deps/build/OrcaSlicer_dep" `
-  -BuildType "Release"
+# Toolchain & deps health check (git / python / cmake / VS2022 C++ / Windows SDK / OrcaSlicer_dep layout), no build:
+.\scripts\build_test_pack.ps1 -Doctor
+
+# First build on a fresh machine: build OrcaSlicer_dep from source (~1h+, needs Strawberry Perl), then the pack:
+.\scripts\build_test_pack.ps1 -BuildDeps
+
+# Regular full out-of-tree worktree inject & build (OrcaSlicer_dep already present):
+.\scripts\build_test_pack.ps1 -Ref "HEAD" -BuildType "Release"
 
 # Fast incremental DLL-only redeploy (~45s) after editing BridgeServer.cpp:
-.\scripts\build_test_pack.ps1 -OrcaRepo "~/OrcaSlicer" -Ref "HEAD" -BuildType "Release" -FastDllOnly
+.\scripts\build_test_pack.ps1 -FastDllOnly
 ```
+
+Path defaults (all overridable): `-OrcaRepo` = `$env:ORCA_REPO`, else `..\OrcaSlicer` next to this repo; `-WorkRoot` = `$env:ORCA_TEST_BRIDGE_WORK`, else `.work`; `-DepsDir` = `$env:ORCA_DEPS_DIR`, else the first of `.work\deps\OrcaSlicer_dep`, `<OrcaRepo>\deps\build\OrcaSlicer_dep`, …. Every build runs the preflight first and fails fast with the reason when a tool is missing or the deps layout is wrong.
+
+> Deps caveat: the OrcaSlicer_dep build dir must live inside the source git tree (`-BuildDeps` uses the worktree's `deps\build`); otherwise the OCCT / OpenCV `git apply --directory` patches are silently skipped and the OCCT DLL / OpenCV layouts come out wrong.
 
 ### 2. Install Python dependencies
 
@@ -78,7 +84,16 @@ python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<
 - **`cases/feishu_pending16/`**: Self-contained per-bug reproduction library (16 folders, each with `README.md`, `result.json`, and ready-to-slice `inputs/*.stl|*.3mf`; see [SUMMARY.md](cases/feishu_pending16/SUMMARY.md)).
 - **`scripts/`**: `build_test_pack.ps1` (isolated worktree builder + `-FastDllOnly`) & `run_interactive_session.ps1` (remote SSH → Console Session 1 runner).
 
-## RPC Endpoints (32 Total)
+## Main-thread call semantics
+
+Every endpoint runs on the wx main thread via `CallAfter`, with two guarantees:
+
+- **Decidable timeouts**: a main-thread timeout returns HTTP 504. `executed: false` means the request was **guaranteed not executed** (cancelled); `executed: "unknown"` means it **already started on the main thread and is still running**, so its side effects will land later — `/health` then reports `abandoned_main_thread_tasks > 0` and the instance should be treated as untrustworthy (Python: `BridgeError.state_indeterminate`).
+- **No re-entry inside modal dialogs**: state-changing POSTs never run inside a modal dialog's nested event loop; they wait for the dialog to close (retrying every 100 ms) and otherwise return 504 with `blocking_modal` (dialog title), not executed. Read-only / modal-control endpoints (`/config/get`, `/slice/wait`, `/filaments/color_match`, `/logs/level`, `/ui/click`, `/ui/set_value`, `/ui/dismiss_modal`, `/ui/auto_modal`) and all GETs are unaffected. Use `/ui/auto_modal` for unattended runs.
+
+`GET /health` also reports `instrumented: true` and `build` (`orca_ref` / `bridge_ref` / `build_type`); the pack's `ORCA_TEST_BRIDGE_PACK.json` records the same identity for tools that run the pack without the bridge (e.g. performance tests).
+
+## RPC Endpoints (51 routes)
 
 | Category | Endpoints |
 |---|---|
