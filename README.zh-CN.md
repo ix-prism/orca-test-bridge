@@ -8,7 +8,7 @@
 
 1. **第一层 — 零 UIA 算法与语义验证（`desktop-cli` + `desktop-gui-bridge`，覆盖 ~90%+ 用例）**：
    - **`desktop-cli`（`OrcaCliRunner`）**：面向纯 `libslic3r` 切片内核缺陷，单用例 2–5 秒无头执行；自动隔离 `--datadir`、递归展开配置继承链，并通过 `assembly_3mf.build_orca_3mf()` 自动嵌入轻量 PNG 缩略图，彻底解决无头 Session 0 下 `--export-3mf` 触发 OpenGL 缩略图渲染导致 `0xC0000005` 崩溃的问题。
-   - **`desktop-gui-bridge`（`OrcaBridgeClient`，32 个进程内 RPC 接口）**：覆盖工艺/机器/多槽位耗材全量参数读写（`all=true` 全量导出）、异步项目加载（`/project/load` `async=true` + `/project/load_status`）、设备/预设状态与混色配方查询（`/presets/state`、`/project/filaments`、放宽至 128 槽位）、对象网格拓扑与 MMU 面涂色哈希（`/objects`）、多盘锁定/归属/擦拭塔状态（`/plates`）、多色 `.obj` 导入与 CIELAB 颜色匹配、修改器/负零件/高度范围/实例克隆、单盘螺旋花瓶与逐件打印、自定义层暂停/换料 G-code、校准模型生成、C++ 实时日志流、进程内存采样、wxWidgets 进程内控件树 `/ui/tree`，以及**规则化通用模态弹窗守护（Rule-Based Universal Modal Dialog Guard）**（`/ui/modals` 返回交互控件列表，`/ui/auto_modal` 支持 `log_only` 与标题/正文过滤）。
+   - **`desktop-gui-bridge`（`OrcaBridgeClient`，51 个进程内 RPC 路由）**：覆盖工艺/机器/多槽位耗材全量参数读写（`all=true` 全量导出）、异步项目加载（`/project/load` `async=true` + `/project/load_status`）、设备/预设状态与混色配方查询（`/presets/state`、`/project/filaments`、放宽至 128 槽位）、对象网格拓扑与 MMU 面涂色哈希（`/objects`）、多盘锁定/归属/擦拭塔状态（`/plates`）、多色 `.obj` 导入与 CIELAB 颜色匹配、修改器/负零件/高度范围/实例克隆、单盘螺旋花瓶与逐件打印、自定义层暂停/换料 G-code、校准模型生成、C++ 实时日志流、进程内存采样、wxWidgets 进程内控件树 `/ui/tree`，以及**规则化通用模态弹窗守护（Rule-Based Universal Modal Dialog Guard）**（`/ui/modals` 返回交互控件列表，`/ui/auto_modal` 支持 `log_only` 与标题/正文过滤）。
    - **CLI 优先、未复现自动升维 GUI 规则**：算法缺陷复现优先走 `desktop-cli` 快速验证（2–5 秒/例）；若 CLI 返回 `PASS` 或 `NOT_TRIGGERED`（未复现），**不得仅凭 CLI 下“未复现/已修复”结论**，必须自动升维到 `desktop-gui-bridge` 再跑一遍真实 `Plater` / `PartPlate` / `Tab` 联动 / `NotificationManager` 告警链路，彻底消除 CLI 与真实用户 GUI 行为差异造成的漏报。
 2. **第二层 — 真实用户态 UI 点击验证（`UserModeUIDriver` / `uia_driver.py`）**：
    - 结合进程内 wxWidgets `/ui/tree` 精确屏幕坐标、原生 Windows UIA 探测、真实 OS `SendInput` 鼠标点击，以及 **`msg_webview_safe` 穿透点击模式**（`ChildWindowFromPointEx` 绕过首页全屏透明 WebView2 层 + `SendMessageTimeoutW` 远控免疫无焦点点击），专门防止“底层 RPC 正常但前端 UI 按钮不可点击或事件绑定失效”的问题。
@@ -78,7 +78,7 @@ python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<
 
 ## 核心模块
 
-- **`cpp/`、`cmake/inject.cmake`、`patches/apply_hooks.py`**：仓外 CMake `DEFER` 注入器、最小 `#ifdef ORCA_TEST_BRIDGE` 钩子、32 接口 HTTP JSON-RPC 服务端（异步项目加载、全量配置导出、混色配方与设备列表探测、网格/面涂色与盘锁定状态）及 250ms 规则化通用模态弹窗守护。
+- **`cpp/`、`cmake/inject.cmake`、`patches/apply_hooks.py`**：仓外 CMake `DEFER` 注入器、最小 `#ifdef ORCA_TEST_BRIDGE` 钩子、51 路由 HTTP JSON-RPC 服务端（异步项目加载、全量配置导出、混色配方与设备列表探测、网格/面涂色与盘锁定状态）及 250ms 规则化通用模态弹窗守护。
 - **`python/orca_bridge/`**：`OrcaBridgeClient`、`OrcaSession`（支持隔离或复用 `--datadir`、U1 / 无 U1 / 非当前 U1 预设种子及 `PostMessageW(WM_CLOSE)` 优雅退出）、`project_3mf_verifier.py`（3MF 结构/网格/面涂色保真、221 项工艺白名单 diff、只读源文件校验与往返幂等比对）、无头 `OrcaCliRunner`、`UserModeUIDriver`（`uia_driver.py`）、`desktop_helper.py`。
 - **`python/gcode_analyzer/`**：纯 Python 模态 G-code 解析器（支持 `G0/G1/G2/G3`、`G10/G11`、`M73`、`M106 P3`、`G90/G91`、`M82/M83`、`G92`），内置裙边层高、支撑 Z 一致性、熨烫风扇恢复、螺旋花瓶连续性、围巾接缝流量调制、擦料塔首层缝隙、固件回抽 `M73` 偏移、内部桥接锚定、TPMS 裁剪断口及无时间戳 `semantic_fingerprint()`。
 - **`python/model_factory/`**：基于 `build123d`（OpenCASCADE B-Rep）+ `trimesh` + `manifold3d` + `numpy` 的 **15 类**参数化几何配方、原生 `.3mf` 装配件构建器（`assembly_3mf.py`）与多厂商 3MF 项目合成器（`project_3mf_factory.py`，覆盖 BambuStudio / OrcaSlicer / Creality_Print / Snapmaker_Orca / Unknown / 冲突来源 / 旧版本 / 损坏 / 65 槽位 / 多盘锁定 / MMU 面涂色等 `TD-01`–`TD-21` 样本）。
@@ -137,11 +137,13 @@ python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<
 
 | 阶段 | 目标项 | 状态 | 已实现内容 / 后续计划 |
 |---|---|---|---|
-| **第一期 · 1** | **切片算法复现**<br>（中间件 UI 转 CLI/RPC、零 UIA、自动生成测试模型） | ✅ **已完成** | 已交付 29 个零 UIA RPC + 弹窗守护 + 无头 CLI + 15 类参数化模型工厂 + 4 层配置与参数预检 + G-code 语义分析器 + CLI 未复现自动升维 GUI 规则；已跑通 24 项综合用例及**全部 16 条飞书待核实算法 Bug 100% 清零**（**15/16 实锤复现**，余 1 条源码证实不适用 2.4.2；累计实锤 21 个真实缺陷，每条配独立案例目录 [cases/feishu_pending16/](cases/feishu_pending16/SUMMARY.md)）。 |
+| **第一期 · 1** | **切片算法复现**<br>（中间件 UI 转 CLI/RPC、零 UIA、自动生成测试模型） | ✅ **已完成** | 已交付零 UIA RPC（本里程碑时 29 个，现为 51 个路由）+ 弹窗守护 + 无头 CLI + 15 类参数化模型工厂 + 4 层配置与参数预检 + G-code 语义分析器 + CLI 未复现自动升维 GUI 规则；已跑通 24 项综合用例及**全部 16 条飞书待核实算法 Bug 100% 清零**（**15/16 实锤复现**，余 1 条源码证实不适用 2.4.2；累计实锤 21 个真实缺陷，每条配独立案例目录 [cases/feishu_pending16/](cases/feishu_pending16/SUMMARY.md)）。 |
 | **第一期 · 2** | **切片算法自动修复**<br>（结合 G-code/3MF 与源码定位根因 → 修复 → 重编 → A/B 回归） | 🟡 **底座就绪** | 已具备隔离 worktree、增量重编与 A/B 语义门禁；后续串联“证据→源码定位→补丁→重编→原用例转 PASS + 全量 0 回退”自动修复闭环。 |
 | **第一期 · 3** | **平台 / UI Bug 复现**<br>（UIA / Computer Use + 截图二次确认） | 🟡 **框架已通** | 已落地 `UserModeUIDriver`（`os_sendinput` 与 WebView2 穿透 `msg_webview_safe`）、`PrintWindow` + `Pillow` 视觉健康校验及弹窗守护；后续扩充真实平台/UI 已知缺陷库并接入 VLM 视觉语义二次确认。 |
 | **第一期 · 4** | **UI Bug 自动化修复**<br>（源码定位修复 → 重编 → 回归） | ⬜ **待启动** | 在第一期·2（自动修复闭环）与第一期·3（VLM 视觉断言）收口后叠加实现。 |
 | **第二期** | **端到端测试用例自动化**<br>（基于现有用例自动生成模型，综合中间件 + UIA + Computer Use 执行） | 🟡 **执行层就绪** | 下层三层执行引擎与模型/配置工厂已完备；后续补齐“用例文档自动解析 → 模型与三层脚本自动生成 → 批量调度与报告回写”。 |
+| **性能测试支撑** | **为 `orca-performance-test` 提供插装能力** | 🟡 **部分交付** | 已交付：注入式 `ORCA_PERF_TRACE` 打点（画布帧渲染/交换、gizmo/涂色/撤销等区间，由 `S7_FPS --perf-trace` 解析）、`ORCA_TEST_BRIDGE_PACK.json` 构建身份、S2/S3 终点桥侧旁证（`--bridge-check`）。正式基线仍在发布包上黑盒采集，bridge 只做诊断与旁证。暂缓：完成判定接口、更多 trace 区间、不带 RPC 服务的 trace-only 构建。 |
+| **MCP** | **面向 Agent 的 MCP 封装** | ⬜ **规划中** | 把 RPC 路由封装为 MCP 工具（标注只读 / 破坏性、覆盖需显式 `overwrite`），让 Claude / Codex 直接驱动运行中的 Orca，免写 Python 胶水；同一套工具名背后接无头 CLI 与 GUI bridge 两种后端，CLI 做不到的返回明确的「需要 GUI bridge」。参考社区 PrusaSlicer MCP（目前均为 CLI 封装；只借思路不复用代码，对方为 AGPL-3.0）。 |
 
 ## Agent 规范与 Skill
 
@@ -150,5 +152,5 @@ python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<
   - 配套参考文档：
     - [飞书与 Git 需求提取清单](.agents/skills/orca-bug-testing/references/intake_feishu_and_git.md)
     - [参数化模型工厂、四层配置工厂与三层验证](.agents/skills/orca-bug-testing/references/model_and_config_factory.md)
-    - [CLI / 29 项 RPC 模板与 G-code 语义断言参考](.agents/skills/orca-bug-testing/references/rpc_and_assertions.md)
+    - [CLI / RPC 模板与 G-code 语义断言参考](.agents/skills/orca-bug-testing/references/rpc_and_assertions.md)
   - 可通过符号链接/目录联接 `~/.agents/skills/orca-bug-testing` 在父工作区直接共享该 Skill。
