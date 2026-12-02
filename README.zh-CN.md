@@ -100,6 +100,21 @@ python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<
 
 时间戳为 QPC tick（与 PresentMon `--qpc_time` 同一时钟），写入 `ORCA_PERF_TRACE_FILE`（默认 `%TEMP%\orca_perf_trace_<pid>.csv`），后台线程每 ~200ms 落盘，退出时刷尾。数据属插装包数据，不得混入发行包基线；`orca-performance-test` 的 `S7_FPS --perf-trace` 会自动解析并与输入窗口对齐。
 
+## MCP 服务（让 Agent 直接驱动插桩包）
+
+`python/orca_bridge/mcp_server.py` 把 bridge 封装成 stdio MCP 服务：Claude Code、Codex 等任意 MCP 客户端可以直接启动插桩包并驱动运行中的 GUI。只用标准库，不需要装 MCP SDK。
+
+```powershell
+# Claude Code（用户级或项目级）；--exe 作为 orca_launch 的默认被测包
+claude mcp add orca-bridge -- python <repo>\scripts\orca_bridge_mcp.py --exe <pack>\snapmaker-orca.exe
+# 或 pip install -e . 之后
+orca-bridge-mcp --exe <pack>\snapmaker-orca.exe
+```
+
+工具（30 个）：启停 `orca_launch` / `orca_attach` / `orca_status` / `orca_close`；工程 `orca_load_project`、`orca_new_project`、`orca_export_3mf`、`orca_objects`、`orca_plates`、`orca_plate_state`；配置与预设 `orca_config_get` / `orca_config_set`、`orca_presets`、`orca_preset_select`；对象 `orca_object_set_config` / `orca_object_transform` / `orca_object_delete`、`orca_arrange`；切片 `orca_slice`（返回 `slice_result_valid`）；弹窗与控件 `orca_modals`、`orca_modal_dismiss`、`orca_modal_policy`、`orca_ui_tree`、`orca_ui_click`；观测 `orca_logs`、`orca_metrics`、`orca_notifications`、`orca_screenshot`（PrintWindow 截图直接回传图片）；`orca_gcode_summary`（对 `.gcode.3mf` 跑 G-code 语义分析）；`orca_rpc`（仅限已注册的 51 条路由）。
+
+安全：每个工具都标注 `readOnlyHint` / `destructiveHint`，客户端可以对只读工具免确认；写文件不会覆盖已有文件，除非显式 `overwrite: true`；`ORCA_BRIDGE_MCP_ROOTS`（路径列表）限定工具可读写的目录；bridge 报错时带上 `blocking_modal` / `executed: "unknown"` 提示，引导 agent 先处理弹窗或复核状态，而不是盲目重试。客户端退出（stdin 关闭）时自动优雅关闭已启动的 Orca。离线测试：`python python/tests/test_mcp_server.py`。
+
 ## 主线程调用语义
 
 所有接口都经 `CallAfter` 在 wx 主线程执行，有两条保证：
@@ -143,7 +158,7 @@ python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<
 | **第一期 · 4** | **UI Bug 自动化修复**<br>（源码定位修复 → 重编 → 回归） | ⬜ **待启动** | 在第一期·2（自动修复闭环）与第一期·3（VLM 视觉断言）收口后叠加实现。 |
 | **第二期** | **端到端测试用例自动化**<br>（基于现有用例自动生成模型，综合中间件 + UIA + Computer Use 执行） | 🟡 **执行层就绪** | 下层三层执行引擎与模型/配置工厂已完备；后续补齐“用例文档自动解析 → 模型与三层脚本自动生成 → 批量调度与报告回写”。 |
 | **性能测试支撑** | **为 `orca-performance-test` 提供插装能力** | 🟡 **部分交付** | 已交付：注入式 `ORCA_PERF_TRACE` 打点（画布帧渲染/交换、gizmo/涂色/撤销等区间，由 `S7_FPS --perf-trace` 解析）、`ORCA_TEST_BRIDGE_PACK.json` 构建身份、S2/S3 终点桥侧旁证（`--bridge-check`）。正式基线仍在发布包上黑盒采集，bridge 只做诊断与旁证。暂缓：完成判定接口、更多 trace 区间、不带 RPC 服务的 trace-only 构建。 |
-| **MCP** | **面向 Agent 的 MCP 封装** | ⬜ **规划中** | 把 RPC 路由封装为 MCP 工具（标注只读 / 破坏性、覆盖需显式 `overwrite`），让 Claude / Codex 直接驱动运行中的 Orca，免写 Python 胶水；同一套工具名背后接无头 CLI 与 GUI bridge 两种后端，CLI 做不到的返回明确的「需要 GUI bridge」。参考社区 PrusaSlicer MCP（目前均为 CLI 封装；只借思路不复用代码，对方为 AGPL-3.0）。 |
+| **MCP** | **面向 Agent 的 MCP 服务** | ✅ **v1 已交付** | `orca_bridge.mcp_server`（stdio，仅标准库）：30 个带读写标注的工具、截图回传、G-code 摘要、防覆盖、目录限定、路由白名单；已在 e8f1aa06d6 插桩包上实机走通（启动 → 加载 GC078 → 切片 → 截图 → 导出 → 摘要 → 改配置 → 重切 → 关闭）。下一步：同一套工具名接无头 CLI 后端（CLI 做不到的返回「需要 GUI bridge」）、破坏性操作走 MCP elicitation 确认。思路参考社区 PrusaSlicer MCP（不复用代码，对方为 AGPL-3.0）。 |
 
 ## Agent 规范与 Skill
 

@@ -244,6 +244,7 @@ class OrcaSession:
             cmd,
             env=env,
             cwd=str(self.exe_path.parent),
+            stdin=subprocess.DEVNULL,  # never inherit a caller's stdin pipe (e.g. the MCP stdio channel)
             stdout=self._stdout_fp,
             stderr=self._stderr_fp,
         )

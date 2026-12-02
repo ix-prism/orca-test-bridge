@@ -98,6 +98,32 @@ python python\tests\test_live_bugs.py --exe "<pack>\snapmaker-orca.exe" --out "<
 
 Timestamps are QPC ticks (same clock as PresentMon `--qpc_time`), written to `ORCA_PERF_TRACE_FILE` (default `%TEMP%\orca_perf_trace_<pid>.csv`) by a background thread every ~200 ms and flushed on exit. This is instrumented-build data and must not enter release baselines; `orca-performance-test` `S7_FPS --perf-trace` parses it and aligns it with the input window.
 
+## MCP server (agents drive the instrumented pack)
+
+`python/orca_bridge/mcp_server.py` exposes the bridge as an MCP server over stdio, so Claude Code, Codex or any
+MCP client can launch an instrumented pack and drive the live GUI. Standard library only (no MCP SDK needed).
+
+```powershell
+# Claude Code (user or project scope); the pack path becomes orca_launch's default
+claude mcp add orca-bridge -- python <repo>\scripts\orca_bridge_mcp.py --exe <pack>\snapmaker-orca.exe
+# or after `pip install -e .`
+orca-bridge-mcp --exe <pack>\snapmaker-orca.exe
+```
+
+Tools (30): `orca_launch` / `orca_attach` / `orca_status` / `orca_close`; `orca_load_project`, `orca_new_project`,
+`orca_export_3mf`, `orca_objects`, `orca_plates`, `orca_plate_state`; `orca_config_get` / `orca_config_set`,
+`orca_presets`, `orca_preset_select`; `orca_object_set_config` / `orca_object_transform` / `orca_object_delete`,
+`orca_arrange`; `orca_slice` (returns `slice_result_valid`); `orca_modals`, `orca_modal_dismiss`, `orca_modal_policy`,
+`orca_ui_tree`, `orca_ui_click`; `orca_logs`, `orca_metrics`, `orca_notifications`, `orca_screenshot` (PrintWindow
+PNG returned inline); `orca_gcode_summary` (semantic G-code analyzer on a `.gcode.3mf`); `orca_rpc` (any of the
+51 registered routes, nothing else).
+
+Safety: every tool is annotated `readOnlyHint` / `destructiveHint`, so clients can auto-allow read-only tools;
+file outputs never replace an existing file without `overwrite: true`; `ORCA_BRIDGE_MCP_ROOTS` (path list)
+confines every path a tool reads or writes; a bridge error carries `blocking_modal` / `executed: "unknown"`
+hints so the agent answers the dialog or re-checks state instead of retrying blindly. Closing stdin (client exit)
+closes the launched Orca gracefully. Offline tests: `python python/tests/test_mcp_server.py`.
+
 ## Main-thread call semantics
 
 Every endpoint runs on the wx main thread via `CallAfter`, with two guarantees:
@@ -141,7 +167,7 @@ Every endpoint runs on the wx main thread via `CallAfter`, with two guarantees:
 | **Phase 1.4** | **Automated UI Bug Fixing** (source fix → rebuild → visual/UI regression) | ⬜ **Planned** | Scheduled after Phase 1.2 (auto-fix loop) and Phase 1.3 (VLM UI assertions). |
 | **Phase 2** | **End-to-End Test Case Automation** (auto-generate models & scripts from existing test cases across middleware + UIA + Computer Use) | 🟡 **Execution Layer Ready** | 3-layer execution engine & model/config factories complete; next: build test-case parser → automatic model/script compiler → batch scheduler & report writer. |
 | **Perf support** | **Performance-test support** (for `orca-performance-test`) | 🟡 **Partly Delivered** | Delivered: injected `ORCA_PERF_TRACE` probes (frame render/swap, gizmo/paint/undo spans; parsed by `S7_FPS --perf-trace`), `ORCA_TEST_BRIDGE_PACK.json` pack identity, and bridge-side cross-checks of S2/S3 end points (`--bridge-check`). Release baselines stay black-box on release builds; the bridge is used only for diagnosis and cross-checks. Deferred: completion-signal endpoints, more trace spans, a trace-only build without the RPC server. |
-| **MCP** | **MCP wrapper for agents** | ⬜ **Planned** | Expose the RPC routes as MCP tools (read-only vs. destructive annotations, explicit `overwrite`) so Claude / Codex can drive a live Orca without Python glue; one tool interface over a headless-CLI backend and the GUI-bridge backend, with a clear "requires GUI bridge" error where the CLI cannot do it. Reference: community PrusaSlicer MCP servers (CLI-only today; ideas only, no code reuse — they are AGPL-3.0). |
+| **MCP** | **MCP server for agents** | ✅ **v1 Delivered** | `orca_bridge.mcp_server` (stdio, stdlib only): 30 annotated tools over the live bridge, inline screenshots, G-code summaries, overwrite guard, path roots, route allowlist; verified live on the e8f1aa06d6 pack (launch → load GC078 → slice → screenshot → export → summary → edit config → re-slice → close). Next: a headless-CLI backend behind the same tool names ("requires GUI bridge" errors where the CLI cannot), MCP elicitation for destructive calls. Ideas from community PrusaSlicer MCP servers (no code reuse; they are AGPL-3.0). |
 
 ## Agent Guidelines & Skill
 

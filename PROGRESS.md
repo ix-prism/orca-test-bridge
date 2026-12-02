@@ -146,6 +146,6 @@ flowchart TD
    - 编写 `scripts/build_test_pack.sh` 并在 macOS / Ubuntu 实机完成冒烟与回归验证。
 4. **P1 — 性能测试支撑与 MCP 封装**
    - 性能测试：保持正式基线在发布包上黑盒采集；bridge 侧按需补完成判定接口、更多 trace 区间与 trace-only 构建（详见内部规划文档）；
-   - MCP：把 51 个 RPC 路由封装为 MCP 工具（只读 / 破坏性标注、显式 `overwrite`），CLI 与 GUI bridge 两种后端共用一套工具名（参考社区 PrusaSlicer MCP，只借思路）。
+   - MCP：✅ v1 已交付（`orca_bridge.mcp_server`，30 个工具，实机走通）；下一步给同一套工具名接无头 CLI 后端，破坏性操作接 MCP elicitation 确认。
 5. **P2 — 启动第一期·4 与第二期（UI 自动修复 + 测试用例到执行端到端自动化）**
    - 接入飞书多维表格/文档用例解析 → 自动生成测试模型与三层执行脚本 → 批量调度与测试报告汇总。
