@@ -144,3 +144,19 @@ function(_orca_test_bridge_inject)
 endfunction()
 
 cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _orca_test_bridge_inject)
+
+# Optional: orca-gcode-diff's gcode_dump (semantic G-code diff for A/B regressions), built against
+# the same libslic3r as the pack. Opt-in so regular pack builds are unchanged:
+#   -DORCA_TEST_BRIDGE_WITH_GCODE_DIFF=ON [-DORCA_GCODE_DIFF_DIR=<orca-gcode-diff checkout>]
+# (default checkout: ../orca-gcode-diff next to this repository). Target: gcode_dump.
+option(ORCA_TEST_BRIDGE_WITH_GCODE_DIFF "Also build orca-gcode-diff's gcode_dump" OFF)
+if(ORCA_TEST_BRIDGE_WITH_GCODE_DIFF)
+    if(NOT DEFINED ORCA_GCODE_DIFF_DIR)
+        get_filename_component(ORCA_GCODE_DIFF_DIR "${ORCA_TEST_BRIDGE_DIR}/../orca-gcode-diff" ABSOLUTE)
+    endif()
+    if(EXISTS "${ORCA_GCODE_DIFF_DIR}/cmake/inject.cmake")
+        include("${ORCA_GCODE_DIFF_DIR}/cmake/inject.cmake")
+    else()
+        message(FATAL_ERROR "[orca-test-bridge] ORCA_TEST_BRIDGE_WITH_GCODE_DIFF=ON but no orca-gcode-diff at ${ORCA_GCODE_DIFF_DIR}")
+    endif()
+endif()

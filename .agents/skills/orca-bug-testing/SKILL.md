@@ -112,6 +112,18 @@ Consult [RPC & Assertion Reference](./references/rpc_and_assertions.md) for exac
   - Effective config snapshot (`Metadata/project_settings.config` or `POST /config/get`)
   - For GUI bridge: `GET /plate/state` and `GET /notifications`
 
+### A/B G-code comparison (optional, orca-gcode-diff)
+For fix verification and version regressions, compare Baseline A and Candidate B semantically instead of by
+file hash: `python -m orca_bridge.integrations.gcode_diff MODEL EXE_A EXE_B OUT --rules rules.json`
+(or `slice_and_diff()` from Python). It slices both with isolated datadirs, diffs per layer / role / path,
+writes `OUT/ab_result.json` (exe SHA-256, config readback, findings) and returns the gate verdict:
+`PASS` (only expected/allowed changes), `FAIL` (unexpected changes, with sample paths), `NOT_TRIGGERED`
+(the expected change did not happen) or `ERROR` (slice failed / config mismatch). Declare the fix's effect
+as `expect` rules and harmless side effects as `allow` rules; follow the
+[orca-gcode-diff skill](../../../../orca-gcode-diff/.agents/skills/orca-gcode-diff/SKILL.md) to investigate
+FAIL groups (`findings`, `path`, `render`, `sql`). Requires the orca-gcode-diff checkout next to this repo
+(or `ORCA_GCODE_DIFF_DIR`) and a `gcode_dump` build (`-DORCA_TEST_BRIDGE_WITH_GCODE_DIFF=ON` in the pack build).
+
 ---
 
 ## Step 6: Verify Config Readback, Trigger Proof & Semantic Assertions
